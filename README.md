@@ -1,174 +1,358 @@
+<div align="center">
+
 # WebPilot AI
 
 **Autonomous Browser Research & Workflow Automation Platform**
 
-WebPilot AI is an application platform built on top of the open-source [Browser Use](https://github.com/browser-use/browser-use) engine (`browser_use/`). It provides a FastAPI control plane, read-only safety guardrails, asynchronous background execution, structured research results with verified source URLs, and a staged path toward PostgreSQL persistence, live browser observability, human-in-the-loop approvals, and containerized execution.
+Built around the open-source [Browser Use](https://github.com/browser-use/browser-use) engine (`browser_use/`), adding a FastAPI control plane, read-only safety guardrails, bounded async execution, and verified source extraction.
 
-> **Current Status — Milestone 2 (Research Execution Engine):** WebPilot AI accepts read-only research tasks, queues and executes them asynchronously via `browser_use.Agent`, tracks live step progress, enforces domain allowlists and timeouts, and returns structured `ResearchResult` payloads or sanitized errors. Persistent database storage, WebSockets, and the Next.js dashboard are planned for upcoming milestones.
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.162-009688?logo=fastapi&logoColor=white)
+![Pydantic](https://img.shields.io/badge/Pydantic-v2-E92063?logo=pydantic&logoColor=white)
+![Browser Use](https://img.shields.io/badge/Engine-Browser%20Use%201.0.10-111827)
+![License](https://img.shields.io/badge/License-MIT-green)
 
----
+[Architecture](#architecture) • [Quickstart](#quickstart) • [API Reference](#api-reference) • [Security](#security--trust-boundaries) • [Testing](#testing--verification) • [Roadmap](#roadmap)
 
-## Problem Statement
-
-Open-source browser agent libraries provide powerful low-level browser automation, but building a dependable product around an agent engine requires:
-- Validated task submission, read-only guardrails, and domain allowlists before launching a browser
-- Asynchronous background execution with concurrency bounds, timeouts, cancellation, and cleanup
-- Structured findings paired with verified visited source URLs rather than unverified text dumps
-- Clear trust boundaries separating control-plane secrets from untrusted web pages and model-generated Python
-
-WebPilot AI implements this control plane in an isolated `webpilot/` namespace while keeping the upstream `browser_use/` engine intact.
+</div>
 
 ---
 
-## Features
+## Why WebPilot AI?
 
-### Implemented (Milestones 1–2)
-- **FastAPI Control Plane (`webpilot/`)**: `GET /health`, `POST /api/tasks`, `GET /api/tasks/{task_id}`, and `POST /api/tasks/{task_id}/cancel`.
-- **Asynchronous Background Worker (`ResearchTaskWorker`)**: Bounded concurrency (`WEBPILOT_MAX_CONCURRENT_TASKS`), bounded queue capacity (`WEBPILOT_MAX_QUEUED_TASKS`), safe cancellation, and graceful shutdown.
-- **Browser Use Integration (`BrowserUseExecutor`)**: Uses `browser_use.Agent` + `browser_use.Browser` (`chromium` or `cloud`) with `allowed_domains`, `block_ip_addresses=True`, `max_steps`, `timeout_seconds`, live step-log observation, and guaranteed resource cleanup.
-- **Structured Research Results (`ResearchResult`)**: Extracts summary, findings, verified visited `sources` (filtered against visited URLs and `allowed_domains`), and `execution_metadata`.
-- **Read-Only Safety Policy & Secret Protection**: Rejects consequential actions (purchases, sending messages/emails, account changes, form/job submissions) and redacts API keys from logs and sanitized errors.
+Browser agent libraries give developers low-level browser control, but turning an autonomous agent into a dependable application requires a **control plane** around the engine:
 
-### Planned (Milestones 3–7)
-- **Milestone 3**: PostgreSQL + SQLAlchemy task persistence and Redis task queue.
-- **Milestone 4–5**: Next.js + TypeScript dashboard and WebSocket live browser monitoring.
-- **Milestone 6–7**: Workflow templates, human approval checkpoints, evaluation harness, cost analytics, and Docker container isolation.
+| Concern | Raw Agent Library | WebPilot AI Control Plane (`webpilot/`) |
+| --- | --- | --- |
+| **Input & Safety** | Arbitrary task strings | Read-only policy gate rejects purchases, emails, account edits, and form submissions |
+| **Domain Control** | Unrestricted unless manually configured | Strict bare-hostname validation, IP/localhost blocking, and explicit safe defaults |
+| **Execution** | Synchronous / caller-managed lifecycle | Non-blocking `asyncio` worker with concurrency semaphore & queue capacity bounds |
+| **Task State** | Ad-hoc scripts | Validated state machine (`queued` → `running` → `completed` / `failed` / `cancelled`) |
+| **Output Trust** | Raw text or unverified citations | Structured `ResearchResult` with source URLs cross-checked against visited pages & allowlist |
+| **Error & Secret Hygiene** | Raw exceptions / logs | Secret redaction filter + sanitized `TaskError` payloads (no stack traces or keys leaked) |
+
+> **Engineering Principle:** Keep the upstream `browser_use/` engine completely intact with its original MIT attribution, and build WebPilot AI in an isolated `webpilot/` namespace.
+
+---
+
+## Project Status
+
+> **Current Stage — Milestone 2 Complete (Live Research Validation Pending)**
+
+| Layer | Status | Scope & Notes |
+| --- | --- | --- |
+| **M1 — Foundation** | Completed | Git setup, architecture/security/roadmap docs, FastAPI app, safety policy, temporary `TaskStore` |
+| **M2 — Research Execution Engine** | Completed | `ResearchTaskWorker`, `BrowserUseExecutor`, real step-log tracking, `ResearchResult` parser, 50 mocked tests |
+| **Live Research Validation** | Pending | End-to-end live run awaiting local `.env` LLM API key configuration |
+| **M3 — Persistent Storage** | Planned | PostgreSQL + SQLAlchemy `TaskStore`, Redis queue, paginated task history |
+| **M4–M5 — Dashboard & Live View** | Planned | Next.js + TypeScript + shadcn/ui Command Center with WebSocket live browser monitoring |
+| **M6–M7 — Approvals & Production** | Planned | Human-in-the-loop checkpoints, workflow templates, evaluation suite, Docker isolation |
 
 ---
 
 ## Architecture
 
-```text
-webpilot/                       # WebPilot AI control plane & execution layer
-├── config.py                   # Env config, execution limits, secret redaction
-├── main.py                     # FastAPI app factory, lifespan, exception handlers
-├── api/routes.py               # /health and /api/tasks endpoints
-├── schemas/
-│   ├── tasks.py                # Lifecycle & API request/response schemas
-│   └── research.py             # Structured ResearchResult, Finding, Source schemas
-└── services/
-    ├── research.py             # Safety policy, domain validation, lifecycle TaskStore
-    ├── worker.py               # Asyncio background worker with bounded concurrency
-    ├── agent_executor.py       # BrowserUseExecutor wrapping browser_use.Agent/Browser
-    └── result_parser.py        # Result extraction & source URL allowlist verification
+```mermaid
+flowchart LR
+    Client["API Client / Future UI"] -->|"POST /api/tasks"| API["FastAPI Control Plane<br/>webpilot/api/routes.py"]
+    API --> Guard["Read-Only Policy &<br/>Domain Allowlist Guard"]
+    Guard --> Store["TaskStore Interface<br/>(InMemoryTaskStore -> PostgreSQL M3)"]
+    API --> Worker["ResearchTaskWorker<br/>asyncio + Semaphore"]
+    Worker --> Executor["BrowserUseExecutor<br/>webpilot/services/agent_executor.py"]
+    Executor --> Engine["Upstream Browser Use Engine<br/>browser_use.Agent + Browser"]
+    Engine --> Browser["Chromium / Cloud Browser (CDP)"]
+    Engine --> LLM["Configured LLM Provider"]
+    Executor --> Parser["Result & Source Verifier<br/>webpilot/services/result_parser.py"]
+    Parser --> Store
+    Client -->|"GET /api/tasks/{id}"| API
+```
 
-browser_use/                    # Upstream open-source browser agent engine (MIT, untouched)
-docs/                           # Architecture, security model, and roadmap
-tests/product/                  # Automated API, executor, worker, and opt-in live tests
+### Repository Layout
+
+```text
+webpilot/                       # WebPilot AI application layer (M1–M2)
+├── __init__.py                 # Package version (0.1.0)
+├── config.py                   # Env-driven Settings & SecretRedactingFilter
+├── main.py                     # FastAPI app factory, lifespan shutdown, error handlers
+├── api/
+│   └── routes.py               # /health, /api/tasks, /api/tasks/{id}, /cancel
+├── schemas/
+│   ├── tasks.py                # HealthResponse, TaskCreateRequest, TaskResponse, TaskError
+│   └── research.py             # ResearchResult, Finding, Source, ExecutionMetadata
+└── services/
+    ├── research.py             # Policy checks, domain validation, lifecycle TaskStore
+    ├── worker.py               # Bounded async worker, cancellation, shutdown
+    ├── agent_executor.py       # BrowserUseExecutor wrapping browser_use.Agent/Browser
+    └── result_parser.py        # Transcript URL extraction & allowlist source verification
+
+browser_use/                    # Upstream open-source Browser Use 1.0.10 engine (untouched)
+docs/                           # ARCHITECTURE.md, SECURITY.md, ROADMAP.md
+tests/product/                  # WebPilot API, executor, worker, and opt-in live tests
 tests/ci/                       # Upstream Browser Use CI tests
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for details.
+---
+
+## Task Lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> queued: POST /api/tasks (201)
+    queued --> running: Worker acquires slot
+    queued --> cancelled: POST /cancel
+    running --> completed: Validated delivery
+    running --> failed: Timeout / error / max_steps
+    running --> cancelled: POST /cancel (triggers agent.close)
+    completed --> [*]
+    failed --> [*]
+    cancelled --> [*]
+```
+
+Invalid transitions (such as cancelling a `completed` task or jumping `queued` → `completed`) raise `InvalidTaskTransitionError` (HTTP `409 Conflict`).
 
 ---
 
-## Technology Stack
+## Quickstart
 
-- **Control Plane & Execution**: Python 3.11+, FastAPI, Pydantic v2, Uvicorn, Asyncio
-- **Browser Engine (Upstream)**: `browser-use` 1.0.10 (`Pydantic AI`, `browser-harness`, CDP)
-- **Tooling & Testing**: `uv`, `pytest`, `httpx`, `ruff`, `pyright`
-- **Planned Layers**: PostgreSQL, SQLAlchemy, Redis, Next.js (TypeScript, Tailwind CSS, shadcn/ui), Docker
+### Prerequisites
+- **Python 3.11+** (`3.12` recommended per [`.python-version`](.python-version))
+- **[`uv`](https://docs.astral.sh/uv/)** for dependency and virtualenv management
+- **Chrome, Chromium, or Edge** installed locally for `WEBPILOT_BROWSER_MODE=chromium` (or a Browser Use API key for `cloud`)
+- **An LLM Provider API Key** (OpenAI, Anthropic, Google Gemini, or Browser Use Gateway)
 
----
-
-## Installation
-
-Prerequisites: Python 3.11+ (3.12 recommended per `.python-version`), [`uv`](https://docs.astral.sh/uv/), and a local Chrome/Chromium/Edge installation for `WEBPILOT_BROWSER_MODE=chromium` (or a Browser Use API key for `cloud`).
+### 1. Install Dependencies
 
 ```bash
 uv sync --all-extras
 ```
 
----
+### 2. Configure Environment (`.env`)
 
-## Configuration
+Copy [`.env.example`](.env.example) to `.env` (already ignored by [`.gitignore`](.gitignore)) and configure one LLM provider:
 
-Copy `.env.example` to `.env` for local runs and configure at least one LLM provider API key (never commit `.env`):
+```dotenv
+# Example: OpenAI
+OPENAI_API_KEY=sk-your-key-here
+WEBPILOT_LLM_PROVIDER=openai
+WEBPILOT_LLM_MODEL=gpt-4o-mini
+WEBPILOT_BROWSER_MODE=chromium
+```
 
-| Variable | Default | Description |
-| --- | --- | --- |
-| `OPENAI_API_KEY` | — | OpenAI key (used automatically when `WEBPILOT_LLM_PROVIDER=auto`) |
-| `ANTHROPIC_API_KEY` | — | Anthropic key |
-| `GOOGLE_API_KEY` / `GEMINI_API_KEY` | — | Google Gemini key |
-| `BROWSER_USE_API_KEY` | — | Browser Use gateway / cloud browser key |
-| `WEBPILOT_LLM_PROVIDER` | `auto` | `auto`, `openai`, `anthropic`, `google`, or `browser_use` |
-| `WEBPILOT_LLM_MODEL` | provider default | Optional explicit model name (e.g. `gpt-4o-mini`, `gemini-2.5-flash`) |
-| `WEBPILOT_BROWSER_MODE` | `chromium` | `chromium` (local) or `cloud` |
-| `WEBPILOT_BROWSER_HEADLESS` | `true` | Run local Chromium headless |
-| `WEBPILOT_MAX_STEPS` | `12` | Default max steps per research task (1–50) |
-| `WEBPILOT_TASK_TIMEOUT_SECONDS` | `120` | Default timeout per task in seconds (10–900) |
-| `WEBPILOT_MAX_CONCURRENT_TASKS` | `2` | Maximum concurrent browser runs |
-| `WEBPILOT_MAX_QUEUED_TASKS` | `20` | Maximum queued + running tasks |
-| `WEBPILOT_DEFAULT_ALLOWED_DOMAINS` | `en.wikipedia.org,arxiv.org,github.com,docs.python.org,pypi.org` | Default safe domain allowlist |
+Verify `.env` is excluded from Git before committing anything:
 
----
+```bash
+git check-ignore .env
+```
 
-## Usage
-
-Start the WebPilot AI FastAPI server:
+### 3. Start the API Server
 
 ```bash
 uv run uvicorn webpilot.main:app --reload
 ```
 
-Submit a read-only research task:
+Interactive OpenAPI documentation is served at `http://127.0.0.1:8000/docs`.
+
+### 4. Submit & Monitor a Research Task
+
+<details open>
+<summary><b>PowerShell (Windows)</b></summary>
+
+```powershell
+$body = @{
+  task = "Research 5 popular open-source AI agent frameworks. Explain their architecture, key features, and link to official documentation."
+  allowed_domains = @("github.com", "ai.pydantic.dev", "docs.python.org", "pypi.org")
+  max_steps = 12
+  timeout_seconds = 180
+} | ConvertTo-Json
+
+$task = Invoke-RestMethod `
+  -Method Post `
+  -Uri "http://127.0.0.1:8000/api/tasks" `
+  -ContentType "application/json" `
+  -Body $body
+
+# Poll until status is "completed" or "failed"
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/tasks/$($task.task_id)" | ConvertTo-Json -Depth 6
+```
+
+</details>
+
+<details>
+<summary><b>curl (macOS / Linux)</b></summary>
 
 ```bash
+# Submit task
 curl -X POST http://127.0.0.1:8000/api/tasks \
   -H "Content-Type: application/json" \
   -d '{
-    "task": "Research the latest developments in open-source AI agent frameworks and provide official source links.",
-    "allowed_domains": ["github.com", "ai.pydantic.dev", "docs.python.org", "pypi.org"]
+    "task": "Research 5 popular open-source AI agent frameworks and provide official source links.",
+    "allowed_domains": ["github.com", "ai.pydantic.dev", "docs.python.org", "pypi.org"],
+    "max_steps": 12,
+    "timeout_seconds": 180
   }'
-```
 
-Poll task progress and structured results:
-
-```bash
+# Poll status and results
 curl http://127.0.0.1:8000/api/tasks/<task_id>
-```
 
-Cancel a queued or running task:
-
-```bash
+# Cancel a queued or running task
 curl -X POST http://127.0.0.1:8000/api/tasks/<task_id>/cancel
 ```
 
-Run mocked product tests and quality checks:
+</details>
+
+---
+
+## API Reference
+
+| Method | Endpoint | Purpose | Status Codes |
+| --- | --- | --- | --- |
+| `GET` | `/health` | Service health, worker status, concurrency limits | `200` |
+| `POST` | `/api/tasks` | Validate & queue a read-only research task | `201`, `400`, `422`, `429` |
+| `GET` | `/api/tasks/{task_id}` | Retrieve live status, step count, result, or sanitized error | `200`, `404` |
+| `POST` | `/api/tasks/{task_id}/cancel` | Cancel a `queued` or `running` task | `200`, `404`, `409` |
+
+<details>
+<summary><b>Example Completed Task Response (`GET /api/tasks/{task_id}`)</b></summary>
+
+```json
+{
+  "task_id": "2c8d3f22-91b4-4c6e-9b7a-0f8c1d4c9a12",
+  "task": "Research 5 popular open-source AI agent frameworks and provide official source links.",
+  "status": "completed",
+  "allowed_domains": ["github.com", "ai.pydantic.dev"],
+  "policy_mode": "read_only",
+  "created_at": "2026-11-30T11:20:00Z",
+  "started_at": "2026-11-30T11:20:00Z",
+  "completed_at": "2026-11-30T11:20:28Z",
+  "updated_at": "2026-11-30T11:20:28Z",
+  "duration_ms": 28140,
+  "current_step": "Research completed",
+  "steps_completed": 4,
+  "max_steps": 12,
+  "timeout_seconds": 180.0,
+  "result": {
+    "summary": "Overview of open-source AI agent frameworks...",
+    "findings": [
+      {
+        "title": "Pydantic AI",
+        "description": "Type-safe agent framework built on Pydantic...",
+        "relevant_url": "https://ai.pydantic.dev/"
+      }
+    ],
+    "sources": [
+      {
+        "title": "Pydantic AI Documentation",
+        "url": "https://ai.pydantic.dev/",
+        "domain": "ai.pydantic.dev"
+      }
+    ],
+    "execution_metadata": {
+      "duration_ms": 28140,
+      "steps_completed": 4,
+      "model": "openai:gpt-4o-mini",
+      "executed_at": "2026-11-30T11:20:28Z"
+    }
+  },
+  "error": null,
+  "persistence_mode": "in_memory_temporary"
+}
+```
+
+</details>
+
+---
+
+## Configuration
+
+| Variable | Default | Bounds / Options | Description |
+| --- | --- | --- | --- |
+| `OPENAI_API_KEY` | — | secret | Used when `WEBPILOT_LLM_PROVIDER` is `auto` or `openai` |
+| `ANTHROPIC_API_KEY` | — | secret | Used when `WEBPILOT_LLM_PROVIDER` is `auto` or `anthropic` |
+| `GOOGLE_API_KEY` / `GEMINI_API_KEY` | — | secret | Used when `WEBPILOT_LLM_PROVIDER` is `auto` or `google` |
+| `BROWSER_USE_API_KEY` | — | secret | Used for Browser Use gateway or `WEBPILOT_BROWSER_MODE=cloud` |
+| `WEBPILOT_LLM_PROVIDER` | `auto` | `auto`, `openai`, `anthropic`, `google`, `browser_use` | Provider selection strategy |
+| `WEBPILOT_LLM_MODEL` | provider default | e.g. `gpt-4o-mini`, `gemini-2.5-flash` | Explicit model identifier (passed verbatim) |
+| `WEBPILOT_BROWSER_MODE` | `chromium` | `chromium`, `cloud` | Local browser or Browser Use Cloud |
+| `WEBPILOT_BROWSER_HEADLESS` | `true` | `true`, `false` | Headless mode for local Chromium |
+| `WEBPILOT_MAX_STEPS` | `12` | `1` – `50` | Default max agent steps per task |
+| `WEBPILOT_TASK_TIMEOUT_SECONDS` | `120` | `10` – `900` | Default task execution timeout (seconds) |
+| `WEBPILOT_MAX_CONCURRENT_TASKS` | `2` | `1` – `10` | Max concurrent browser tasks in worker |
+| `WEBPILOT_MAX_QUEUED_TASKS` | `20` | `1` – `200` | Max queued + running tasks before HTTP `429` |
+| `WEBPILOT_MAX_TASK_LENGTH` | `1000` | `50` – `10000` | Max characters per task prompt |
+| `WEBPILOT_MAX_ALLOWED_DOMAINS` | `10` | `1` – `50` | Max domains per task request |
+| `WEBPILOT_DEFAULT_ALLOWED_DOMAINS` | `en.wikipedia.org,arxiv.org,github.com,docs.python.org,pypi.org` | comma-separated hostnames | Fallback safe allowlist when `allowed_domains` is omitted |
+| `WEBPILOT_ENABLE_WORKER` | `true` | `true`, `false` | Enable/disable background worker dispatch |
+| `WEBPILOT_ENV` | `development` | string | Environment label reported by `/health` |
+| `WEBPILOT_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` | Logging verbosity for `webpilot` |
+
+---
+
+## Security & Trust Boundaries
+
+WebPilot AI enforces defense-in-depth guardrails in the control plane, while remaining explicit about what is **not** yet isolated:
+
+- **Read-Only Policy Gate:** Prompts requesting purchases, payments, sending emails/messages, posting comments, account/password changes, or form/job submissions are rejected (`400`) before queuing.
+- **Strict Hostname Allowlisting:** Only bare hostnames are accepted (no schemes, paths, ports, wildcards, raw IPs, `localhost`, or `.local`/`.internal` suffixes). `Browser(..., block_ip_addresses=True)` and `web_search=False` are enforced.
+- **Prompt Injection Defense:** Agent system instructions explicitly mark webpage content as untrusted data and prohibit citing unvisited URLs; `result_parser.py` filters out disallowed or unvisited URLs.
+- **Secret Redaction:** API keys are never returned by API endpoints and are masked by `SecretRedactingFilter` / `redact_secrets()` in logs and `TaskError` payloads.
+
+> **Important Security Limitations (Current Stage)**
+> - **Local execution is NOT a secure sandbox.** `browser_use` executes model-generated Python in a local REPL worker process; Docker container isolation is scheduled for Milestone 7.
+> - **Domain allowlists are not a network sandbox.** Per [`browser_use/domains.py`](browser_use/domains.py), `DomainRules` restricts main-frame navigations and REPL helpers—it does not filter subresource requests (`fetch`, images, iframes) or block raw Python networking inside an unisolated REPL.
+> - **Temporary persistence:** Tasks live in memory (`InMemoryTaskStore`) and clear on restart until Milestone 3.
+
+Read the full threat model in [docs/SECURITY.md](docs/SECURITY.md).
+
+---
+
+## Testing & Verification
+
+### Mocked Product Suite (No API keys, Chrome, or Internet required)
 
 ```bash
 uv run pytest tests/product -v
+uv run ruff format --check webpilot tests/product
 uv run ruff check webpilot tests/product
 uv run pyright webpilot tests/product
 ```
 
-Run the optional live research test (requires an LLM API key and local Chromium):
+Current Milestone 2 verification results:
+- **`tests/product`**: **50 passed, 1 skipped** (`test_live_research.py` is opt-in)
+- **`ruff format --check` & `ruff check`**: **Passed** across all `webpilot/` and `tests/product/` files
+- **`pyright webpilot tests/product`**: **0 errors, 0 warnings, 0 informations**
+
+### Optional Live Research Test
 
 ```powershell
 $env:WEBPILOT_RUN_LIVE_TEST = "1"
 uv run pytest tests/product/test_live_research.py -v
 ```
 
----
+### Upstream Engine Suite
 
-## Security Limitations
-
-- **Local execution is NOT a secure sandbox.** Docker is not yet configured; `browser_use` executes model-generated Python in a local REPL worker process.
-- **Domain allowlists are not a network sandbox.** Per `browser_use/domains.py`, `DomainRules` guards main-frame navigations and REPL helpers, not subresource fetches or Python networking.
-- **Read-only policy only:** Requests involving purchases, sending messages/emails, account changes, or form/job submissions are rejected before queuing.
-- **Temporary in-memory state:** Tasks are lost on process restart until Milestone 3 adds PostgreSQL.
-
-Read [docs/SECURITY.md](docs/SECURITY.md) before running live tasks.
+```bash
+uv run pytest tests/ci -m "not chrome" -n auto
+```
 
 ---
 
 ## Roadmap
 
-See [docs/ROADMAP.md](docs/ROADMAP.md).
+| Milestone | Deliverable | Status |
+| --- | --- | --- |
+| **M1 — Foundation** | Git repo, architecture & security docs, FastAPI control plane, validation, tests | Completed |
+| **M2 — Research Engine** | Async worker, `BrowserUseExecutor`, live step tracking, verified `ResearchResult` | Completed (Live check pending) |
+| **M3 — Persistence & Queue** | PostgreSQL + SQLAlchemy `TaskStore`, Redis queue, task history API | Planned |
+| **M4 — AI Dashboard** | Next.js + TypeScript + Tailwind + shadcn/ui Task Command Center | Planned |
+| **M5 — Live Observability** | WebSocket event stream, live URL/step timeline, browser viewport preview | Planned |
+| **M6 — Governance & Templates** | Human approval checkpoints, audit trails, reusable research templates | Planned |
+| **M7 — Production Release** | Evaluation harness, token/cost analytics, Docker egress-isolated containers, CI | Planned |
+
+See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full details.
 
 ---
 
 ## Upstream Attribution & License
 
-WebPilot AI is built around the open-source **Browser Use** engine (`browser_use/`), licensed under the MIT License (`Copyright (c) 2024 Gregor Zunic`).
-Original copyright and permission notices are preserved in [LICENSE](LICENSE).
+WebPilot AI is built on top of the open-source **[Browser Use](https://github.com/browser-use/browser-use)** engine (`browser_use/`), licensed under the MIT License (`Copyright (c) 2024 Gregor Zunic`).
+All original copyright and permission notices are preserved in [LICENSE](LICENSE).
