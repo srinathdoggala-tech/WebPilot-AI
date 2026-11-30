@@ -107,6 +107,10 @@ static/                         # README visuals and assets
 
 ## Task Lifecycle
 
+<p align="center">
+  <img src="static/webpilot-lifecycle.jpg" alt="WebPilot AI Task Lifecycle and Benchmark Harness" width="100%" />
+</p>
+
 ```mermaid
 stateDiagram-v2
     [*] --> queued: POST /api/tasks (201)
@@ -329,6 +333,10 @@ curl -X POST http://127.0.0.1:8000/api/tasks/<task_id>/cancel
 
 ## Security & Trust Boundaries
 
+<p align="center">
+  <img src="static/webpilot-provenance.jpg" alt="WebPilot AI Fail-Closed Provenance and Security Guardrails" width="100%" />
+</p>
+
 WebPilot AI enforces defense-in-depth guardrails in the control plane, while remaining explicit about what is **not** yet isolated:
 
 - **Read-Only Policy Gate:** Prompts requesting purchases, payments, sending emails/messages, posting comments, account/password changes, or form/job submissions are rejected (`400`) before queuing.
@@ -400,7 +408,6 @@ See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/ARCHITECTURE.md](docs/ARCHITECT
 
 ---
 
-## License & Acknowledgments
+## License
 
-WebPilot AI is released under the **MIT License** — see [LICENSE](LICENSE).
-and preserved under its original MIT License terms.
+WebPilot AI is released under the **MIT License** — see [LICENSE](LICENSE) for full copyright and permission notices.
