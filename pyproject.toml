@@ -92,7 +92,7 @@ skip-magic-trailing-comma = false
 [tool.pyright]
 typeCheckingMode = "basic"
 pythonVersion = "3.11"
-include = ["browser_use", "webpilot", "examples"]  # tests use Pydantic AI test internals
+include = ["browser_use", "webpilot", "evaluation", "examples"]  # tests use Pydantic AI test internals
 exclude = [".venv/", ".venv*/", ".git/", "__pycache__/", "**/site-packages/"]
 venvPath = "."
 venv = ".venv"

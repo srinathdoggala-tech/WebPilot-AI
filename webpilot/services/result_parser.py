@@ -24,7 +24,11 @@ from webpilot.schemas.research import (
 	SourceStatus,
 )
 
-_URL_RE = re.compile(r"https?://[^\s\"'<>\]\)]+", re.IGNORECASE)
+_EXPLICIT_NAV_HEADER_RE = re.compile(
+	r'^(?:url|navigated(?:\s+to)?|visited|page|tab|extracted\s+from|page\s+title)\b.*?(https?://[^\s"\'<>\]\)]+)',
+	re.IGNORECASE,
+)
+_PAGE_INFO_URL_RE = re.compile(r"""['"]url['"]\s*:\s*['"](https?://[^'"\s<>]+)['"]""", re.IGNORECASE)
 _DISALLOWED_HOSTS = frozenset({'localhost', 'localhost.localdomain'})
 _DISALLOWED_SUFFIXES = ('.local', '.internal', '.localhost', '.lan', '.home', '.corp', '.arpa')
 _BARE_NAV_LINE_RE = re.compile(
@@ -45,13 +49,29 @@ def _is_ip_literal(host: str) -> bool:
 		return False
 
 
-def domain_matches_allowlist(hostname: str, allowed_domains: tuple[str, ...] | list[str]) -> bool:
-	"""Check whether a hostname matches the configured bare-domain allowlist."""
+def domain_matches_allowlist(
+	hostname: str,
+	allowed_domains: tuple[str, ...] | list[str],
+	*,
+	port: int | None = None,
+	allow_local_test_hosts: bool = False,
+) -> bool:
+	"""Check whether a hostname (and optional port for local test harnesses) matches the allowlist."""
 	host = hostname.strip().lower().rstrip('.')
-	if not host or host in _DISALLOWED_HOSTS or host.endswith(_DISALLOWED_SUFFIXES) or _is_ip_literal(host):
+	if not host:
 		return False
+	if not allow_local_test_hosts:
+		if host in _DISALLOWED_HOSTS or host.endswith(_DISALLOWED_SUFFIXES) or _is_ip_literal(host):
+			return False
 	for raw in allowed_domains:
 		allowed = raw.strip().lower().rstrip('.')
+		if ':' in allowed:
+			if not allow_local_test_hosts:
+				continue
+			allowed_host, _, allowed_port = allowed.rpartition(':')
+			if host == allowed_host and port is not None and str(port) == allowed_port:
+				return True
+			continue
 		if host == allowed:
 			return True
 		# Mirror browser_use/domains.py: 1-dot domains also permit www.<domain>
@@ -60,19 +80,30 @@ def domain_matches_allowlist(hostname: str, allowed_domains: tuple[str, ...] | l
 	return False
 
 
-def normalize_allowed_url(raw_url: str | None, allowed_domains: tuple[str, ...] | list[str]) -> tuple[str, str] | None:
+def normalize_allowed_url(
+	raw_url: str | None,
+	allowed_domains: tuple[str, ...] | list[str],
+	*,
+	allow_local_test_hosts: bool = False,
+) -> tuple[str, str] | None:
 	"""Return (clean_url, domain) if raw_url is a valid HTTP/HTTPS URL in allowed_domains, else None."""
 	if not raw_url or not isinstance(raw_url, str):
 		return None
 	cleaned = raw_url.strip().rstrip('.,;:!?')
 	try:
 		parts = urlsplit(cleaned)
+		port = parts.port
 	except ValueError:
 		return None
 	if parts.scheme.lower() not in ('http', 'https') or not parts.hostname:
 		return None
 	host = parts.hostname.lower().rstrip('.')
-	if not domain_matches_allowlist(host, allowed_domains):
+	if not domain_matches_allowlist(
+		host,
+		allowed_domains,
+		port=port,
+		allow_local_test_hosts=allow_local_test_hosts,
+	):
 		return None
 	return cleaned, host
 
@@ -99,6 +130,8 @@ def _iter_strings(value: Any) -> Iterable[str]:
 def _extract_tool_output_evidence(
 	messages: Iterable[Any],
 	allowed_domains: tuple[str, ...] | list[str],
+	*,
+	allow_local_test_hosts: bool = False,
 ) -> list[NavigationEvent]:
 	"""Extract confirmed navigation and content-extraction events strictly from successful ToolReturnParts.
 
@@ -138,8 +171,13 @@ def _extract_tool_output_evidence(
 			excerpt = non_bare_text[:240] if has_extracted_content else None
 
 			for line in safe_lines:
-				for match in _URL_RE.findall(line):
-					normalized = normalize_allowed_url(match, allowed_domains)
+				line_urls = [*_EXPLICIT_NAV_HEADER_RE.findall(line), *_PAGE_INFO_URL_RE.findall(line)]
+				for match in line_urls:
+					normalized = normalize_allowed_url(
+						match,
+						allowed_domains,
+						allow_local_test_hosts=allow_local_test_hosts,
+					)
 					if normalized is None:
 						continue
 					clean_url, domain = normalized
@@ -170,6 +208,8 @@ def _merge_navigation_evidence(
 	confirmed_navigations: Iterable[NavigationEvent] | None,
 	tool_events: list[NavigationEvent],
 	allowed_domains: tuple[str, ...] | list[str],
+	*,
+	allow_local_test_hosts: bool = False,
 ) -> tuple[dict[str, NavigationEvent], dict[str, NavigationEvent]]:
 	"""Merge browser runtime navigation events and tool-return evidence into exact & path-keyed maps."""
 	exact_map: dict[str, NavigationEvent] = {}
@@ -178,7 +218,11 @@ def _merge_navigation_evidence(
 	def _record(ev: NavigationEvent) -> None:
 		if not ev.confirmed:
 			return
-		normalized = normalize_allowed_url(ev.url, allowed_domains)
+		normalized = normalize_allowed_url(
+			ev.url,
+			allowed_domains,
+			allow_local_test_hosts=allow_local_test_hosts,
+		)
 		if normalized is None:
 			return
 		clean_url, domain = normalized
@@ -246,10 +290,20 @@ def parse_agent_history(
 	confirmed_navigations: Iterable[NavigationEvent] | None = None,
 	navigations_confirmed: int | None = None,
 	navigation_errors: dict[str, int] | None = None,
+	allow_local_test_hosts: bool = False,
 ) -> ResearchResult:
 	"""Convert a Browser Use AgentHistoryList into a strictly provenance-verified ResearchResult."""
-	tool_events = _extract_tool_output_evidence(getattr(history, 'messages', ()) or (), allowed_domains)
-	exact_map, path_map = _merge_navigation_evidence(confirmed_navigations, tool_events, allowed_domains)
+	tool_events = _extract_tool_output_evidence(
+		getattr(history, 'messages', ()) or (),
+		allowed_domains,
+		allow_local_test_hosts=allow_local_test_hosts,
+	)
+	exact_map, path_map = _merge_navigation_evidence(
+		confirmed_navigations,
+		tool_events,
+		allowed_domains,
+		allow_local_test_hosts=allow_local_test_hosts,
+	)
 
 	parsed_output = _extract_structured_output(history)
 	candidate_findings: list[CandidateFinding] = parsed_output.findings if parsed_output else []
@@ -277,7 +331,11 @@ def parse_agent_history(
 		# First validate candidate findings against confirmed navigation evidence.
 		staged_findings: list[tuple[CandidateFinding, str, NavigationEvent]] = []
 		for item in candidate_findings:
-			normalized = normalize_allowed_url(item.relevant_url, allowed_domains)
+			normalized = normalize_allowed_url(
+				item.relevant_url,
+				allowed_domains,
+				allow_local_test_hosts=allow_local_test_hosts,
+			)
 			if normalized is None:
 				unverified_findings_dropped += 1
 				continue
@@ -294,7 +352,11 @@ def parse_agent_history(
 		seen_source_urls: set[str] = set()
 		candidate_titles: dict[str, str] = {}
 		for src in candidate_sources:
-			normalized = normalize_allowed_url(src.url, allowed_domains)
+			normalized = normalize_allowed_url(
+				src.url,
+				allowed_domains,
+				allow_local_test_hosts=allow_local_test_hosts,
+			)
 			if normalized is None:
 				unverified_sources_dropped += 1
 				continue

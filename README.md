@@ -41,14 +41,14 @@ Browser agent libraries give developers low-level browser control, but turning a
 
 ## Project Status
 
-> **Current Stage — Milestone 2.1 Complete (Source Provenance & Telemetry Hardened; Live Run Pending)**
+> **Current Stage — Milestone 2.2 Harness Ready (Deterministic Suite Verified; Live Run Pending API Key)**
 
 | Layer | Status | Scope & Notes |
 | --- | --- | --- |
 | **M1 — Foundation** | Completed | Git setup, architecture/security/roadmap docs, FastAPI app, safety policy, temporary `TaskStore` |
 | **M2 — Research Execution Engine** | Completed | `ResearchTaskWorker`, `BrowserUseExecutor`, real step-log tracking, cancellation, timeout handling |
-| **M2.1 — Source Provenance & Telemetry** | Completed | Fail-closed navigation verification (`visited` / `content_extracted` / `verified`), evidence-backed findings, token/cost tracking, 52 mocked tests |
-| **M2.2 — Live Research Validation** | Pending | End-to-end live benchmark awaiting local `.env` LLM API key configuration |
+| **M2.1 — Source Provenance & Telemetry** | Completed | Fail-closed navigation verification (`visited` / `content_extracted` / `verified`), evidence-backed findings, token/cost tracking |
+| **M2.2 — Benchmark & Evaluation Harness** | Harness Ready (Live Pending) | Controlled HTTP site, prompt-injection fixture, JSON/Markdown reports; live Chromium+LLM run awaits `.env` key |
 | **M3 — Persistent Storage** | Planned | PostgreSQL + SQLAlchemy `TaskStore`, durable queue, paginated task history |
 | **M4 — Security Isolation & Quotas** | Planned | Containerized workers, network egress controls, auth, rate limiting |
 | **M5–M8 — Dashboard, Observability & Benchmarks** | Planned | Next.js Command Center, WebSockets, comparison reports, multi-model benchmarks |
@@ -353,17 +353,28 @@ uv run ruff check webpilot tests/product
 uv run pyright webpilot tests/product
 ```
 
-Current Milestone 2.1 verification results:
-- **`tests/product`**: **52 passed, 1 skipped** (`test_live_research.py` is opt-in)
-- **`ruff format --check` & `ruff check`**: **Passed** across all `webpilot/` and `tests/product/` files
-- **`pyright webpilot tests/product`**: **0 errors, 0 warnings, 0 informations**
+### Deterministic Benchmark & Evaluation Reports
 
-### Optional Live Research Test
+Run the controlled-website + adversarial prompt-injection benchmark and generate JSON & Markdown reports in [`evaluation/reports/`](evaluation/reports/):
+
+```bash
+uv run python -m evaluation.benchmark --mode deterministic
+```
+
+### Optional Live Browser Benchmark (`WEBPILOT_RUN_LIVE_TEST=1`)
+
+Once an LLM API key is configured in `.env`, run the 3-scenario live Chromium benchmark:
 
 ```powershell
 $env:WEBPILOT_RUN_LIVE_TEST = "1"
+uv run python -m evaluation.benchmark --mode live
 uv run pytest tests/product/test_live_research.py -v
 ```
+
+Current Milestone 2.2 verification results:
+- **`tests/product`**: **57 passed, 1 skipped** (`test_live_research.py` is opt-in)
+- **`ruff format --check` & `ruff check`**: **Passed** across `webpilot/`, `evaluation/`, and `tests/product/`
+- **`pyright webpilot evaluation tests/product`**: **0 errors, 0 warnings, 0 informations**
 
 ### Upstream Engine Suite
 
@@ -380,7 +391,7 @@ uv run pytest tests/ci -m "not chrome" -n auto
 | **M1 — Foundation** | Git repo, architecture & security docs, FastAPI control plane, validation, tests | Completed |
 | **M2 — Research Engine** | Async worker, `BrowserUseExecutor`, live step tracking, cancellation, timeouts | Completed |
 | **M2.1 — Source Provenance & Telemetry** | Fail-closed navigation verification (`visited` / `content_extracted` / `verified`), token/cost metrics | Completed |
-| **M2.2 — Real-Browser Benchmark** | Controlled-website integration test and live LLM research validation | Next |
+| **M2.2 — Real-Browser Benchmark** | Controlled HTTP site, adversarial fixture, JSON/MD reports (live run pending `.env` key) | Harness Ready |
 | **M3 — Persistence & Queue** | PostgreSQL + SQLAlchemy `TaskStore`, durable queue, task history API | Planned |
 | **M4 — Security & Quotas** | Isolated worker containers, egress proxy, API auth, rate limiting | Planned |
 | **M5 — Next.js Command Center** | Next.js + TypeScript + Tailwind + shadcn/ui dashboard & exports | Planned |

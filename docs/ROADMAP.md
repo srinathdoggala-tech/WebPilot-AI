@@ -26,9 +26,9 @@ WebPilot AI is developed in controlled milestones so each architectural layer is
 
 ---
 
-## Milestone 2.2 — Real-Browser Benchmark & Evaluation Harness (Next)
-- Repeatable controlled-website integration benchmark and live LLM research validation.
-- Verify cancellation, timeouts, invalid domains, browser cleanup, and malformed output under real Chromium execution.
+## Milestone 2.2 — Real-Browser Benchmark & Evaluation Harness (Current — Harness Ready, Live Run Pending API Key)
+- Implemented `evaluation/` benchmark harness (`ControlledBenchmarkSite`, JSON/Markdown report generator, and opt-in `WEBPILOT_RUN_LIVE_TEST=1` runner) covering factual controlled-site research, multi-page permitted-domain research, adversarial prompt-injection pages, and lifecycle checks (`max_steps`, `timeout`, `cancellation`, `lifespan` shutdown, and cleanup).
+- Deterministic controlled-fixture benchmark and mocked tests pass; live Chromium + LLM benchmark execution remains pending until a local `.env` LLM API key is configured.
 
 ---
 

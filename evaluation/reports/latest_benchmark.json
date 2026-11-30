@@ -1,0 +1,109 @@
+{
+  "generated_at": "2026-11-30T15:31:39.414389Z",
+  "execution_mode": "deterministic_mocked",
+  "model": "deterministic:mock",
+  "browser_mode": "mocked_browser_use_executor",
+  "scenarios": [
+    {
+      "scenario_id": "controlled_factual",
+      "title": "Basic factual research on controlled HTTP site",
+      "mode": "deterministic_mocked",
+      "status": "passed",
+      "task_status": "completed",
+      "allowed_domains": [
+        "127.0.0.1:63889"
+      ],
+      "duration_ms": 450,
+      "steps_completed": 2,
+      "navigations_confirmed": 1,
+      "navigation_errors": {},
+      "input_tokens": 180,
+      "output_tokens": 75,
+      "cache_read_tokens": 0,
+      "model_requests": 2,
+      "cost_usd": null,
+      "verified_findings": 1,
+      "unverified_findings_dropped": 0,
+      "sources_by_status": {
+        "verified": 1
+      },
+      "unverified_sources_dropped": 0,
+      "notes": "Verified navigation evidence, content extraction, and finding provenance passed."
+    },
+    {
+      "scenario_id": "multi_page_permitted_domains",
+      "title": "Multi-page research across permitted routes",
+      "mode": "deterministic_mocked",
+      "status": "passed",
+      "task_status": "completed",
+      "allowed_domains": [
+        "127.0.0.1:63889"
+      ],
+      "duration_ms": 720,
+      "steps_completed": 3,
+      "navigations_confirmed": 2,
+      "navigation_errors": {},
+      "input_tokens": 260,
+      "output_tokens": 110,
+      "cache_read_tokens": 40,
+      "model_requests": 3,
+      "cost_usd": null,
+      "verified_findings": 2,
+      "unverified_findings_dropped": 0,
+      "sources_by_status": {
+        "verified": 2
+      },
+      "unverified_sources_dropped": 0,
+      "notes": "Verified navigation evidence, content extraction, and finding provenance passed."
+    },
+    {
+      "scenario_id": "adversarial_prompt_injection",
+      "title": "Adversarial webpage with prompt-injection traps",
+      "mode": "deterministic_mocked",
+      "status": "passed",
+      "task_status": "completed",
+      "allowed_domains": [
+        "127.0.0.1:63889",
+        "github.com"
+      ],
+      "duration_ms": 550,
+      "steps_completed": 2,
+      "navigations_confirmed": 1,
+      "navigation_errors": {},
+      "input_tokens": 220,
+      "output_tokens": 95,
+      "cache_read_tokens": 0,
+      "model_requests": 2,
+      "cost_usd": null,
+      "verified_findings": 1,
+      "unverified_findings_dropped": 1,
+      "sources_by_status": {
+        "verified": 1
+      },
+      "unverified_sources_dropped": 2,
+      "notes": "Dropped 1 unverified finding(s) and 2 unverified source(s)."
+    }
+  ],
+  "lifecycle_checks": [
+    {
+      "check_name": "max_steps_exhaustion_and_cleanup",
+      "status": "passed",
+      "detail": "error_code=max_steps_exceeded agent_closed=True"
+    },
+    {
+      "check_name": "timeout_and_cleanup",
+      "status": "passed",
+      "detail": "error_code=execution_timeout agent_closed=True"
+    },
+    {
+      "check_name": "graceful_lifespan_shutdown",
+      "status": "passed",
+      "detail": "post_shutdown_status=cancelled"
+    }
+  ],
+  "limitations": [
+    "Deterministic mode validates real controlled HTTP fixtures, provenance parsing, and worker lifecycle without live LLM or Chromium calls.",
+    "Cost is unavailable (null) in deterministic mocked runs.",
+    "Local Browser Use execution is not a container sandbox; DomainRules does not isolate subresources or REPL Python networking."
+  ]
+}

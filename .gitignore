@@ -28,6 +28,7 @@ dist/
 *.json
 !/server.json
 !/context7.json
+!/evaluation/reports/*.json
 *.jsonl
 *.log
 *.bak

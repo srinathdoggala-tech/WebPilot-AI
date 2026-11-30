@@ -18,7 +18,8 @@ WebPilot AI is an autonomous browser research and workflow automation platform b
 | Background research worker (`worker.py`) | **Implemented** | M2 | Async worker with bounded concurrency, cancellation, and error capture |
 | Browser Use integration (`agent_executor.py`) | **Implemented** | M2 | `BrowserUseExecutor` wrapping `browser_use.Agent` + `Browser` |
 | Structured result parser (`result_parser.py`) | **Implemented** | M2 | `ResearchResult` with findings, verified visited sources, and metadata |
-| Product API & worker test suite (`tests/product/`) | **Implemented** | M1–M2 | Mocked executor/worker/API tests + opt-in live research test |
+| Product API & worker test suite (`tests/product/`) | **Implemented** | M1–M2.2 | Mocked executor/worker/API/benchmark tests + opt-in live benchmark test |
+| Benchmark & evaluation harness (`evaluation/`) | **Implemented** | M2.2 | Controlled HTTP fixture site, adversarial prompt-injection test, JSON/MD reports |
 | PostgreSQL + SQLAlchemy persistence | **Planned** | M3 | Durable task state, step history, and audit records |
 | Redis task queue (ARQ / Celery) | **Planned** | M3 | Persistent distributed job queue and worker scaling |
 | Next.js + TypeScript dashboard | **Planned** | M4 | Task Command Center, results view, and history |

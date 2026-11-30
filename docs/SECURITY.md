@@ -59,6 +59,7 @@ Until the Human Approval System (Milestone 6) and containerized sandboxing (Mile
 - **Shared profiles / cookies**: Reusing a user's regular browser profile exposes logged-in sessions (email, banking, cloud consoles, GitHub) to agent actions and prompt injection.
 - **Session isolation requirement**: Future execution milestones must launch ephemeral, clean browser contexts per task (no persistent personal cookies unless explicitly scoped and approved).
 - **Sensitive page capture**: Screenshots and DOM logs may capture sensitive data if a session touches authenticated pages; retention and access controls are required before production use.
+- **Benchmark harness scope**: `evaluation/benchmark.py` runs an ephemeral `127.0.0.1:<port>` HTTP fixture server using `allow_local_test_hosts=True` and `block_ip_addresses=False` scoped strictly to that local port. Production `POST /api/tasks` and `BrowserUseExecutor` keep `block_ip_addresses=True` and `allow_local_test_hosts=False` so `localhost` and raw IPs remain blocked.
 
 ---
 
@@ -67,10 +68,11 @@ Until the Human Approval System (Milestone 6) and containerized sandboxing (Mile
 Web pages visited by the browser agent are **untrusted input**:
 - Hidden text, HTML comments, ARIA labels, or adversarial page copy can instruct the LLM to ignore its task, visit malicious URLs, or attempt to exfiltrate environment secrets.
 - Mitigations required across milestones:
-  1. Strict separation of system instructions from page content.
-  2. Network-level egress allowlisting (not just prompt-level domain hints).
-  3. Read-only mode by default; human approval gates for any state-changing action.
-  4. Never mounting host credentials or sensitive files into the agent execution environment.
+  1. Strict separation of system instructions from page content (`extend_system_message` explicitly treats page content as untrusted data).
+  2. Server-side source provenance verification (`result_parser.py`) ignores model-generated text/tool-call URLs, blocks failed/blocked tool outputs, and fails closed when navigation evidence is absent (`evaluation/fixtures.py` includes an adversarial prompt-injection scenario).
+  3. Network-level egress allowlisting (not just prompt-level domain hints).
+  4. Read-only mode by default; human approval gates for any state-changing action.
+  5. Never mounting host credentials or sensitive files into the agent execution environment.
 
 ---
 

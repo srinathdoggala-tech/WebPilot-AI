@@ -164,7 +164,12 @@ def build_llm(settings: Settings) -> tuple[Any, str]:
 	raise AgentExecutionConfigError(f'Unsupported LLM provider configuration: {provider}')
 
 
-def build_browser(settings: Settings, allowed_domains: tuple[str, ...]) -> Browser:
+def build_browser(
+	settings: Settings,
+	allowed_domains: tuple[str, ...],
+	*,
+	block_ip_addresses: bool = True,
+) -> Browser:
 	"""Construct a Browser Use Browser instance with domain allowlisting enabled.
 
 	Note: Per browser_use/domains.py, DomainRules restricts main-frame navigations and
@@ -178,20 +183,22 @@ def build_browser(settings: Settings, allowed_domains: tuple[str, ...]) -> Brows
 		return Browser(
 			'cloud',
 			allowed_domains=list(allowed_domains),
-			block_ip_addresses=True,
+			block_ip_addresses=block_ip_addresses,
 		)
 
 	return Browser(
 		'chromium',
 		headless=settings.browser_headless,
 		allowed_domains=list(allowed_domains),
-		block_ip_addresses=True,
+		block_ip_addresses=block_ip_addresses,
 	)
 
 
 def _extract_runtime_navigation_telemetry(
 	agent: Any,
 	allowed_domains: tuple[str, ...],
+	*,
+	allow_local_test_hosts: bool = False,
 ) -> tuple[list[NavigationEvent], int, dict[str, int]]:
 	"""Extract confirmed CDP/helper navigation evidence from Browser Use RunStats."""
 	stats = getattr(getattr(agent, '_reports', None), 'stats', None)
@@ -200,7 +207,11 @@ def _extract_runtime_navigation_telemetry(
 
 	events: list[NavigationEvent] = []
 	for raw_url in getattr(stats, 'urls', ()) or ():
-		normalized = normalize_allowed_url(str(raw_url), allowed_domains)
+		normalized = normalize_allowed_url(
+			str(raw_url),
+			allowed_domains,
+			allow_local_test_hosts=allow_local_test_hosts,
+		)
 		if normalized is None:
 			continue
 		clean_url, domain = normalized
@@ -248,8 +259,16 @@ def _metadata_from_history(
 class BrowserUseExecutor:
 	"""Concrete AgentExecutor backed by browser_use.Agent and browser_use.Browser."""
 
-	def __init__(self, settings: Settings) -> None:
+	def __init__(
+		self,
+		settings: Settings,
+		*,
+		block_ip_addresses: bool = True,
+		allow_local_test_hosts: bool = False,
+	) -> None:
 		self._settings = settings
+		self._block_ip_addresses = block_ip_addresses
+		self._allow_local_test_hosts = allow_local_test_hosts
 
 	def create_agent(
 		self,
@@ -288,7 +307,11 @@ class BrowserUseExecutor:
 
 		try:
 			llm, model_label = build_llm(self._settings)
-			browser = build_browser(self._settings, allowed_domains)
+			browser = build_browser(
+				self._settings,
+				allowed_domains,
+				block_ip_addresses=self._block_ip_addresses,
+			)
 			agent = self.create_agent(task=task, llm=llm, browser=browser, allowed_domains=allowed_domains)
 
 			if step_handler is not None:
@@ -301,7 +324,11 @@ class BrowserUseExecutor:
 				agent.run(max_steps=max_steps, timeout=timeout_seconds),
 				timeout=timeout_seconds + 20.0,
 			)
-			confirmed_navs, nav_count, nav_errors = _extract_runtime_navigation_telemetry(agent, allowed_domains)
+			confirmed_navs, nav_count, nav_errors = _extract_runtime_navigation_telemetry(
+				agent,
+				allowed_domains,
+				allow_local_test_hosts=self._allow_local_test_hosts,
+			)
 			steps_completed = int(getattr(history, 'steps', 0) or 0)
 			duration_ms = int(round(max(float(getattr(history, 'duration_s', 0.0) or 0.0), 0.0) * 1000))
 			status_value = getattr(history, 'status', 'error')
@@ -314,6 +341,7 @@ class BrowserUseExecutor:
 					confirmed_navigations=confirmed_navs,
 					navigations_confirmed=nav_count,
 					navigation_errors=nav_errors,
+					allow_local_test_hosts=self._allow_local_test_hosts,
 				)
 				return ExecutionOutcome(
 					status='completed',
