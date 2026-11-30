@@ -183,6 +183,18 @@ async def test_task_lifecycle_queued_to_running_to_completed() -> None:
 		assert body['result']['sources'][0]['domain'] == 'github.com'
 		assert executor.calls[0]['allowed_domains'] == ('github.com', 'docs.python.org')
 
+		listed = await client.get('/api/tasks?status=completed')
+		assert listed.status_code == 200
+		assert listed.json()['total'] == 1
+		assert listed.json()['tasks'][0]['task_id'] == task_id
+
+		exported = await client.get(f'/api/tasks/{task_id}/export')
+		assert exported.status_code == 200
+		assert 'text/markdown' in exported.headers['content-type']
+		assert 'WebPilot AI Research Report' in exported.text
+		assert 'https://github.com/research' in exported.text
+		assert '## Execution Telemetry' in exported.text
+
 
 async def test_worker_transitions_to_failed_on_executor_failure_and_exception() -> None:
 	executor = ControllableExecutor()

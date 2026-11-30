@@ -11,9 +11,9 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Protocol
 
-from webpilot.config import Settings
+from webpilot.config import Settings, redact_secrets
 from webpilot.schemas.research import ExecutionMetadata, ResearchResult
-from webpilot.schemas.tasks import TaskCreateRequest, TaskError, TaskResponse, TaskStatus
+from webpilot.schemas.tasks import TaskCreateRequest, TaskError, TaskListResponse, TaskResponse, TaskStatus
 
 logger = logging.getLogger('webpilot.services.research')
 
@@ -149,6 +149,16 @@ class TaskStore(Protocol):
 		"""Retrieve a task record by its unique identifier."""
 		...
 
+	def list_tasks(
+		self,
+		*,
+		status: TaskStatus | None = None,
+		limit: int = 20,
+		offset: int = 0,
+	) -> tuple[list[TaskRecord], int]:
+		"""List tasks sorted newest-first with optional status filtering and pagination."""
+		...
+
 	def count_active(self) -> int:
 		"""Return count of queued and running tasks."""
 		...
@@ -205,6 +215,21 @@ class InMemoryTaskStore:
 	def get(self, task_id: str) -> TaskRecord | None:
 		with self._lock:
 			return self._tasks.get(task_id)
+
+	def list_tasks(
+		self,
+		*,
+		status: TaskStatus | None = None,
+		limit: int = 20,
+		offset: int = 0,
+	) -> tuple[list[TaskRecord], int]:
+		with self._lock:
+			items = list(self._tasks.values())
+		if status is not None:
+			items = [item for item in items if item.status == status]
+		items.sort(key=lambda item: item.created_at, reverse=True)
+		total = len(items)
+		return items[offset : offset + limit], total
 
 	def count_active(self) -> int:
 		with self._lock:
@@ -425,3 +450,85 @@ class ResearchTaskService:
 		if record is None:
 			raise TaskNotFoundError(f'Task "{cleaned_id}" was not found.')
 		return record.to_response()
+
+	def list_tasks(
+		self,
+		*,
+		status: TaskStatus | None = None,
+		limit: int = 20,
+		offset: int = 0,
+	) -> TaskListResponse:
+		"""List tasks newest-first with optional status filter and pagination."""
+		records, total = self._store.list_tasks(status=status, limit=limit, offset=offset)
+		return TaskListResponse(
+			tasks=[record.to_response() for record in records],
+			total=total,
+			limit=limit,
+			offset=offset,
+			status_filter=status,
+		)
+
+	def export_task_markdown(self, task_id: str) -> str:
+		"""Render a task and its verified research results as a clean Markdown report."""
+		task = self.get_task(task_id)
+		lines: list[str] = [
+			f'# WebPilot AI Research Report — `{task.task_id}`',
+			'',
+			f'- **Task**: {redact_secrets(task.task)}',
+			f'- **Status**: `{task.status.value}`',
+			f'- **Policy Mode**: `{task.policy_mode}`',
+			f'- **Allowed Domains**: {", ".join(f"`{d}`" for d in task.allowed_domains)}',
+			f'- **Created At (UTC)**: `{task.created_at.isoformat()}`',
+			f'- **Duration (ms)**: `{task.duration_ms if task.duration_ms is not None else "unavailable"}`',
+			f'- **Steps Completed**: `{task.steps_completed} / {task.max_steps}`',
+			'',
+		]
+
+		if task.result is not None:
+			lines.extend(['## Summary', '', redact_secrets(task.result.summary), ''])
+			if task.result.findings:
+				lines.extend(['## Findings', ''])
+				for idx, finding in enumerate(task.result.findings, start=1):
+					lines.append(
+						f'{idx}. **{redact_secrets(finding.title)}** (`{finding.source_status.value}`) — '
+						f'{redact_secrets(finding.description)} ([source]({finding.relevant_url}))'
+					)
+				lines.append('')
+			if task.result.sources:
+				lines.extend(
+					['## Verified & Observed Sources', '', '| Status | Domain | Title | URL |', '| --- | --- | --- | --- |']
+				)
+				for src in task.result.sources:
+					title = redact_secrets(src.title) if src.title else '—'
+					lines.append(f'| `{src.status.value}` | `{src.domain}` | {title} | {src.url} |')
+				lines.append('')
+		elif task.error is not None:
+			lines.extend(
+				[
+					'## Error',
+					'',
+					f'- **Code**: `{task.error.error_code}`',
+					f'- **Message**: {redact_secrets(task.error.message)}',
+					'',
+				]
+			)
+		else:
+			lines.extend(['## Current State', '', f'Current step: `{task.current_step or task.status.value}`', ''])
+
+		meta = task.execution_metadata
+		if meta is not None:
+			lines.extend(
+				[
+					'## Execution Telemetry',
+					'',
+					f'- **Model**: `{meta.model or "unavailable"}`',
+					f'- **Tokens (In / Out / Cache)**: `{meta.input_tokens} / {meta.output_tokens} / {meta.cache_read_tokens}`',
+					f'- **Model Requests**: `{meta.model_requests}`',
+					f'- **Cost (USD)**: `{meta.cost_usd if meta.cost_usd is not None else "unavailable"}`',
+					f'- **Confirmed Navigations**: `{meta.navigations_confirmed}`',
+					f'- **Dropped Unverified (Findings / Sources)**: `{meta.unverified_findings_dropped} / {meta.unverified_sources_dropped}`',
+					'',
+				]
+			)
+
+		return '\n'.join(lines)

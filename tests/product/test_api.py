@@ -169,3 +169,32 @@ def test_secret_redacting_filter_masks_keys() -> None:
 	assert 'super-secret-value' not in rendered
 	assert 'sk-1234567890abcdef' not in rendered
 	assert '[REDACTED]' in rendered
+
+
+def test_list_tasks_supports_pagination_and_status_filter(client: TestClient) -> None:
+	r1 = client.post('/api/tasks', json={'task': 'First research task.'}).json()
+	r2 = client.post('/api/tasks', json={'task': 'Second research task.'}).json()
+
+	listed = client.get('/api/tasks?limit=1&offset=0')
+	assert listed.status_code == 200
+	body = listed.json()
+	assert body['total'] == 2
+	assert body['limit'] == 1
+	assert body['offset'] == 0
+	assert len(body['tasks']) == 1
+	assert body['tasks'][0]['task_id'] == r2['task_id']
+
+	filtered = client.get('/api/tasks?status=queued')
+	assert filtered.status_code == 200
+	assert {t['task_id'] for t in filtered.json()['tasks']} == {r1['task_id'], r2['task_id']}
+
+	empty_filtered = client.get('/api/tasks?status=completed')
+	assert empty_filtered.status_code == 200
+	assert empty_filtered.json()['total'] == 0
+	assert empty_filtered.json()['tasks'] == []
+
+
+def test_export_unknown_task_returns_404(client: TestClient) -> None:
+	response = client.get('/api/tasks/missing-id/export')
+	assert response.status_code == 404
+	assert response.json()['error_code'] == 'task_not_found'

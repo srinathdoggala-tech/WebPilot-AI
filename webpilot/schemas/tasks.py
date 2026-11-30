@@ -85,6 +85,16 @@ class TaskResponse(BaseModel):
 	persistence_mode: Literal['in_memory_temporary']
 
 
+class TaskListResponse(BaseModel):
+	"""Paginated list of research tasks."""
+
+	tasks: list[TaskResponse]
+	total: int
+	limit: int
+	offset: int
+	status_filter: TaskStatus | None = None
+
+
 class ErrorResponse(BaseModel):
 	"""Consistent error payload for HTTP client and server failures."""
 

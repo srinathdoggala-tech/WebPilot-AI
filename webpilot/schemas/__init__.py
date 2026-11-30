@@ -16,6 +16,7 @@ from webpilot.schemas.tasks import (
 	HealthResponse,
 	TaskCreateRequest,
 	TaskError,
+	TaskListResponse,
 	TaskResponse,
 	TaskStatus,
 )
@@ -34,6 +35,7 @@ __all__ = [
 	'SourceStatus',
 	'TaskCreateRequest',
 	'TaskError',
+	'TaskListResponse',
 	'TaskResponse',
 	'TaskStatus',
 ]

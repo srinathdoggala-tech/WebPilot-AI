@@ -223,8 +223,10 @@ curl -X POST http://127.0.0.1:8000/api/tasks/<task_id>/cancel
 | Method | Endpoint | Purpose | Status Codes |
 | --- | --- | --- | --- |
 | `GET` | `/health` | Service health, worker status, concurrency limits | `200` |
+| `GET` | `/api/tasks` | List recent tasks with optional `status`, `limit`, `offset` | `200`, `422` |
 | `POST` | `/api/tasks` | Validate & queue a read-only research task | `201`, `400`, `422`, `429` |
 | `GET` | `/api/tasks/{task_id}` | Retrieve live status, step count, result, or sanitized error | `200`, `404` |
+| `GET` | `/api/tasks/{task_id}/export` | Export a research task and verified sources as Markdown | `200`, `404` |
 | `POST` | `/api/tasks/{task_id}/cancel` | Cancel a `queued` or `running` task | `200`, `404`, `409` |
 
 <details>
@@ -383,7 +385,7 @@ uv run pytest tests/product/test_live_research.py -v
 ```
 
 Current Milestone 2.2 verification results:
-- **`tests/product`**: **57 passed, 1 skipped** (`test_live_research.py` is opt-in)
+- **`tests/product`**: **59 passed, 1 skipped** (`test_live_research.py` is opt-in)
 - **`ruff format --check` & `ruff check`**: **Passed** across `webpilot/`, `evaluation/`, and `tests/product/`
 - **`pyright webpilot evaluation tests/product`**: **0 errors, 0 warnings, 0 informations**
 
