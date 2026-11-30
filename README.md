@@ -1,15 +1,19 @@
 <div align="center">
 
+<img src="static/webpilot-banner.jpg" alt="WebPilot AI — Autonomous Browser Research & Workflow Automation" width="100%" />
+
+<br />
+
 # WebPilot AI
 
 **Autonomous Browser Research & Workflow Automation Platform**
 
-Built around the open-source [Browser Use](https://github.com/browser-use/browser-use) engine (`browser_use/`), adding a FastAPI control plane, read-only safety guardrails, bounded async execution, and verified source extraction.
+An AI-powered browser intelligence platform that accepts natural-language research tasks, enforces read-only safety guardrails and domain allowlists, executes autonomous browser workflows asynchronously with bounded concurrency, and delivers structured findings with verified source URLs.
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.162-009688?logo=fastapi&logoColor=white)
 ![Pydantic](https://img.shields.io/badge/Pydantic-v2-E92063?logo=pydantic&logoColor=white)
-![Browser Use](https://img.shields.io/badge/Engine-Browser%20Use%201.0.10-111827)
+![Ruff](https://img.shields.io/badge/Lint-Ruff-D7FF64?logo=ruff&logoColor=black)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 [Architecture](#architecture) • [Quickstart](#quickstart) • [API Reference](#api-reference) • [Security](#security--trust-boundaries) • [Testing](#testing--verification) • [Roadmap](#roadmap)
@@ -51,6 +55,10 @@ Browser agent libraries give developers low-level browser control, but turning a
 ---
 
 ## Architecture
+
+<p align="center">
+  <img src="static/webpilot-pipeline.jpg" alt="WebPilot AI Research Execution Pipeline" width="100%" />
+</p>
 
 ```mermaid
 flowchart LR
