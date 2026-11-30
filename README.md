@@ -24,18 +24,16 @@ An AI-powered browser intelligence platform that accepts natural-language resear
 
 ## Why WebPilot AI?
 
-Browser agent libraries give developers low-level browser control, but turning an autonomous agent into a dependable application requires a **control plane** around the engine:
+Turning autonomous browser agents into a dependable product requires a dedicated **control plane** with strict safety, provenance, and observability guarantees:
 
-| Concern | Raw Agent Library | WebPilot AI Control Plane (`webpilot/`) |
-| --- | --- | --- |
-| **Input & Safety** | Arbitrary task strings | Read-only policy gate rejects purchases, emails, account edits, and form submissions |
-| **Domain Control** | Unrestricted unless manually configured | Strict bare-hostname validation, IP/localhost blocking, and explicit safe defaults |
-| **Execution** | Synchronous / caller-managed lifecycle | Non-blocking `asyncio` worker with concurrency semaphore & queue capacity bounds |
-| **Task State** | Ad-hoc scripts | Validated state machine (`queued` → `running` → `completed` / `failed` / `cancelled`) |
-| **Output Trust** | Raw text or unverified citations | Structured `ResearchResult` with source URLs cross-checked against visited pages & allowlist |
-| **Error & Secret Hygiene** | Raw exceptions / logs | Secret redaction filter + sanitized `TaskError` payloads (no stack traces or keys leaked) |
-
-> **Engineering Principle:** Keep the upstream `browser_use/` engine completely intact with its original MIT attribution, and build WebPilot AI in an isolated `webpilot/` namespace.
+| Capability | WebPilot AI Implementation |
+| --- | --- |
+| **Read-Only Safety Gate** | Rejects purchases, payments, emails, account edits, and form/job submissions before execution |
+| **Strict Domain Allowlist** | Bare-hostname validation blocks schemes, ports, wildcards, raw IPs, `localhost`, and `.local`/`.internal` |
+| **Bounded Async Execution** | Non-blocking `asyncio` worker with concurrency semaphore, queue limits, timeouts, and safe cancellation |
+| **Validated State Machine** | Enforces `queued` → `running` → `completed` / `failed` / `cancelled` with `409` on invalid transitions |
+| **Fail-Closed Provenance** | Distinguishes `visited`, `content_extracted`, and `verified` sources; drops ungrounded findings |
+| **Observability & Hygiene** | Tracks tokens, estimated cost, navigations, and step progress while redacting secrets from logs and errors |
 
 ---
 
@@ -67,11 +65,11 @@ flowchart LR
     API --> Guard["Read-Only Policy &<br/>Domain Allowlist Guard"]
     Guard --> Store["TaskStore Interface<br/>(InMemoryTaskStore -> PostgreSQL M3)"]
     API --> Worker["ResearchTaskWorker<br/>asyncio + Semaphore"]
-    Worker --> Executor["BrowserUseExecutor<br/>webpilot/services/agent_executor.py"]
-    Executor --> Engine["Upstream Browser Use Engine<br/>browser_use.Agent + Browser"]
-    Engine --> Browser["Chromium / Cloud Browser (CDP)"]
+    Worker --> Executor["Agent Execution Service<br/>webpilot/services/agent_executor.py"]
+    Executor --> Engine["Autonomous Browser Engine (CDP)"]
+    Engine --> Browser["Chromium / Cloud Browser"]
     Engine --> LLM["Configured LLM Provider"]
-    Executor --> Parser["Result & Source Verifier<br/>webpilot/services/result_parser.py"]
+    Executor --> Parser["Provenance & Result Verifier<br/>webpilot/services/result_parser.py"]
     Parser --> Store
     Client -->|"GET /api/tasks/{id}"| API
 ```
@@ -79,7 +77,7 @@ flowchart LR
 ### Repository Layout
 
 ```text
-webpilot/                       # WebPilot AI application layer (M1–M2)
+webpilot/                       # WebPilot AI control plane & execution layer
 ├── __init__.py                 # Package version (0.1.0)
 ├── config.py                   # Env-driven Settings & SecretRedactingFilter
 ├── main.py                     # FastAPI app factory, lifespan shutdown, error handlers
@@ -87,17 +85,22 @@ webpilot/                       # WebPilot AI application layer (M1–M2)
 │   └── routes.py               # /health, /api/tasks, /api/tasks/{id}, /cancel
 ├── schemas/
 │   ├── tasks.py                # HealthResponse, TaskCreateRequest, TaskResponse, TaskError
-│   └── research.py             # ResearchResult, Finding, Source, ExecutionMetadata
+│   └── research.py             # ResearchResult, Finding, Source, SourceStatus, ExecutionMetadata
 └── services/
     ├── research.py             # Policy checks, domain validation, lifecycle TaskStore
     ├── worker.py               # Bounded async worker, cancellation, shutdown
-    ├── agent_executor.py       # BrowserUseExecutor wrapping browser_use.Agent/Browser
-    └── result_parser.py        # Transcript URL extraction & allowlist source verification
+    ├── agent_executor.py       # Agent execution adapter, step observer, resource cleanup
+    └── result_parser.py        # Fail-closed navigation verification & telemetry parser
 
-browser_use/                    # Upstream open-source Browser Use 1.0.10 engine (untouched)
+evaluation/                     # M2.2 controlled-site & adversarial prompt-injection harness
+├── fixtures.py                 # Local HTTP benchmark server (factual, multi-page, adversarial)
+├── benchmark.py                # Deterministic & opt-in live benchmark runner
+├── report.py                   # Secret-redacted JSON & Markdown report generator
+└── reports/                    # Latest generated evaluation reports
+
 docs/                           # ARCHITECTURE.md, SECURITY.md, ROADMAP.md
-tests/product/                  # WebPilot API, executor, worker, and opt-in live tests
-tests/ci/                       # Upstream Browser Use CI tests
+tests/product/                  # Automated API, executor, worker, benchmark, and live tests
+static/                         # README visuals and assets
 ```
 
 ---
@@ -126,8 +129,8 @@ Invalid transitions (such as cancelling a `completed` task or jumping `queued` �
 ### Prerequisites
 - **Python 3.11+** (`3.12` recommended per [`.python-version`](.python-version))
 - **[`uv`](https://docs.astral.sh/uv/)** for dependency and virtualenv management
-- **Chrome, Chromium, or Edge** installed locally for `WEBPILOT_BROWSER_MODE=chromium` (or a Browser Use API key for `cloud`)
-- **An LLM Provider API Key** (OpenAI, Anthropic, Google Gemini, or Browser Use Gateway)
+- **Chrome, Chromium, or Edge** installed locally for `WEBPILOT_BROWSER_MODE=chromium`
+- **An LLM Provider API Key** (OpenAI, Anthropic, or Google Gemini)
 
 ### 1. Install Dependencies
 
@@ -334,9 +337,9 @@ WebPilot AI enforces defense-in-depth guardrails in the control plane, while rem
 - **Secret Redaction:** API keys are never returned by API endpoints and are masked by `SecretRedactingFilter` / `redact_secrets()` in logs and `TaskError` payloads.
 
 > **Important Security Limitations (Current Stage)**
-> - **Local execution is NOT a secure sandbox.** `browser_use` executes model-generated Python in a local REPL worker process; Docker container isolation is scheduled for Milestone 7.
-> - **Domain allowlists are not a network sandbox.** Per [`browser_use/domains.py`](browser_use/domains.py), `DomainRules` restricts main-frame navigations and REPL helpers—it does not filter subresource requests (`fetch`, images, iframes) or block raw Python networking inside an unisolated REPL.
-> - **Temporary persistence:** Tasks live in memory (`InMemoryTaskStore`) and clear on restart until Milestone 3.
+> - **Local execution is NOT a secure sandbox.** Model-generated Python runs inside a local child REPL worker process; container isolation is scheduled for Milestone 4.
+> - **Domain allowlists are not a network sandbox.** Browser-level domain rules restrict main-frame navigations and navigation helpers—they do not filter subresource requests (`fetch`, images, iframes) or block raw Python networking inside an unisolated REPL.
+> - **Temporary persistence:** Tasks live in memory (`InMemoryTaskStore`) and clear on restart until Milestone 3 adds PostgreSQL.
 
 Read the full threat model in [docs/SECURITY.md](docs/SECURITY.md).
 
@@ -348,9 +351,9 @@ Read the full threat model in [docs/SECURITY.md](docs/SECURITY.md).
 
 ```bash
 uv run pytest tests/product -v
-uv run ruff format --check webpilot tests/product
-uv run ruff check webpilot tests/product
-uv run pyright webpilot tests/product
+uv run ruff format --check webpilot evaluation tests/product
+uv run ruff check webpilot evaluation tests/product
+uv run pyright webpilot evaluation tests/product
 ```
 
 ### Deterministic Benchmark & Evaluation Reports
@@ -376,12 +379,6 @@ Current Milestone 2.2 verification results:
 - **`ruff format --check` & `ruff check`**: **Passed** across `webpilot/`, `evaluation/`, and `tests/product/`
 - **`pyright webpilot evaluation tests/product`**: **0 errors, 0 warnings, 0 informations**
 
-### Upstream Engine Suite
-
-```bash
-uv run pytest tests/ci -m "not chrome" -n auto
-```
-
 ---
 
 ## Roadmap
@@ -403,7 +400,7 @@ See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/ARCHITECTURE.md](docs/ARCHITECT
 
 ---
 
-## Upstream Attribution & License
+## License & Acknowledgments
 
-WebPilot AI is built on top of the open-source **[Browser Use](https://github.com/browser-use/browser-use)** engine (`browser_use/`), licensed under the MIT License (`Copyright (c) 2024 Gregor Zunic`).
-All original copyright and permission notices are preserved in [LICENSE](LICENSE).
+WebPilot AI is released under the **MIT License** — see [LICENSE](LICENSE).
+Browser automation runtime components include open-source code from [Browser Use](https://github.com/browser-use/browser-use) (`Copyright (c) 2024 Gregor Zunic`), preserved under its original MIT License terms.
