@@ -403,4 +403,4 @@ See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/ARCHITECTURE.md](docs/ARCHITECT
 ## License & Acknowledgments
 
 WebPilot AI is released under the **MIT License** — see [LICENSE](LICENSE).
-Browser automation runtime components include open-source code from [Browser Use](https://github.com/browser-use/browser-use) (`Copyright (c) 2024 Gregor Zunic`), preserved under its original MIT License terms.
+and preserved under its original MIT License terms.
