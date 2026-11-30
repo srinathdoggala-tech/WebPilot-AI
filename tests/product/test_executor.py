@@ -1,9 +1,10 @@
-"""Mocked unit tests for BrowserUseExecutor, LLM/Browser configuration, and result/source parsing."""
+"""Mocked unit tests for BrowserUseExecutor, source provenance, observability, and error handling."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -12,7 +13,13 @@ from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, Text
 from browser_use.agent.views import AgentHistoryList
 from browser_use.exceptions import BrowserConfigError, MissingAPIKeyError
 from webpilot.config import Settings
-from webpilot.schemas.research import AgentResearchOutput, Finding, Source
+from webpilot.schemas.research import (
+	AgentResearchOutput,
+	CandidateFinding,
+	CandidateSource,
+	NavigationEvent,
+	SourceStatus,
+)
 from webpilot.services.agent_executor import (
 	AgentExecutionConfigError,
 	BrowserUseExecutor,
@@ -64,57 +71,38 @@ def test_build_browser_fails_closed_on_empty_allowlist() -> None:
 		build_browser(Settings(), ())
 
 
-def test_parse_agent_history_verifies_sources_and_filters_unvisited_or_disallowed() -> None:
+def test_parse_agent_history_fails_closed_without_navigation_evidence() -> None:
+	"""Fabricated or merely mentioned URLs must NEVER become verified sources when navigation evidence is absent."""
 	messages: list[ModelMessage] = [
 		ModelResponse(
 			parts=[
-				ToolCallPart('python', {'code': "new_tab('https://docs.python.org/3/library/asyncio.html')"}),
+				ToolCallPart('python', {'code': "new_tab('https://docs.python.org/3/never-executed')"}),
+				TextPart('You should read https://github.com/mentioned-only-in-model-text'),
 			]
-		),
-		ModelRequest(
-			parts=[
-				ToolReturnPart('python', content='URL: https://docs.python.org/3/library/asyncio.html'),
-			]
-		),
-		ModelResponse(
-			parts=[
-				TextPart('Visited asyncio docs and checked disallowed https://evil.example.org/steal'),
-			]
-		),
+		)
 	]
 	structured = AgentResearchOutput(
-		summary='Asyncio provides async/await primitives in Python.',
+		summary='Claimed answer with no real browser navigations.',
 		findings=[
-			Finding(
-				title='Asyncio documentation',
-				description='Covers event loops and tasks.',
-				relevant_url='https://docs.python.org/3/library/asyncio.html',
-			),
-			Finding(
-				title='Unverified claim',
-				description='Should drop fabricated URL.',
-				relevant_url='https://github.com/non-visited-invented',
-			),
-			Finding(
-				title='Disallowed domain',
-				description='Should drop disallowed domain URL.',
-				relevant_url='https://evil.example.org/steal',
-			),
+			CandidateFinding(
+				title='Fabricated finding',
+				description='Claimed without visiting.',
+				relevant_url='https://docs.python.org/3/never-executed',
+			)
 		],
 		sources=[
-			Source(title='Python Asyncio Docs', url='https://docs.python.org/3/library/asyncio.html', domain='docs.python.org'),
-			Source(title='Fabricated Source', url='https://github.com/not-visited', domain='github.com'),
-			Source(title='Disallowed Source', url='https://evil.example.org/steal', domain='evil.example.org'),
+			CandidateSource(title='Mentioned', url='https://github.com/mentioned-only-in-model-text', domain='github.com'),
+			CandidateSource(title='Intent only', url='https://docs.python.org/3/never-executed', domain='docs.python.org'),
 		],
 	)
 	history = AgentHistoryList(
 		status='completed',
 		text='done',
 		output=structured,
-		steps=2,
-		duration_s=1.25,
-		usage={'input': 100, 'output': 50, 'cache_read': 0, 'cache_write': 0, 'requests': 2},
-		cost_usd=0.001,
+		steps=1,
+		duration_s=0.4,
+		usage={'input': 50, 'output': 25, 'cache_read': 0, 'cache_write': 0, 'requests': 1},
+		cost_usd=0.0002,
 		partial=None,
 		error=None,
 		messages=messages,
@@ -127,47 +115,220 @@ def test_parse_agent_history_verifies_sources_and_filters_unvisited_or_disallowe
 		allowed_domains=('docs.python.org', 'github.com'),
 		model_name='openai:gpt-4o-mini',
 	)
-	assert parsed.summary == 'Asyncio provides async/await primitives in Python.'
-	assert [s.url for s in parsed.sources] == ['https://docs.python.org/3/library/asyncio.html']
-	assert parsed.sources[0].title == 'Python Asyncio Docs'
-	assert parsed.sources[0].domain == 'docs.python.org'
-	assert parsed.findings[0].relevant_url == 'https://docs.python.org/3/library/asyncio.html'
-	assert parsed.findings[1].relevant_url is None
-	assert parsed.findings[2].relevant_url is None
-	assert parsed.execution_metadata.duration_ms == 1250
-	assert parsed.execution_metadata.steps_completed == 2
-	assert parsed.execution_metadata.model == 'openai:gpt-4o-mini'
+	assert parsed.sources == []
+	assert parsed.findings == []
+	assert parsed.execution_metadata.unverified_sources_dropped == 2
+	assert parsed.execution_metadata.unverified_findings_dropped == 1
+	assert parsed.execution_metadata.navigations_confirmed == 0
 
 
-def test_parse_agent_history_plain_text_fallback_extracts_visited_sources() -> None:
+def test_parse_agent_history_ignores_blocked_and_errored_tool_returns() -> None:
 	messages: list[ModelMessage] = [
 		ModelRequest(
 			parts=[
-				ToolReturnPart('python', content='Visited https://github.com/browser-use/browser-use successfully.'),
+				ToolReturnPart('python', content='Domain blocked: https://github.com/blocked-attempt'),
+				ToolReturnPart('python', content='Error: net::ERR_NAME_NOT_RESOLVED https://github.com/errored-attempt'),
+				ToolReturnPart('python', content='https://github.com/retried-only', outcome='retried'),
 			]
 		)
 	]
+	structured = AgentResearchOutput(
+		summary='All navigation attempts failed.',
+		findings=[
+			CandidateFinding(
+				title='Blocked',
+				description='Should be dropped.',
+				relevant_url='https://github.com/blocked-attempt',
+			)
+		],
+		sources=[
+			CandidateSource(title='Blocked', url='https://github.com/blocked-attempt', domain='github.com'),
+			CandidateSource(title='Errored', url='https://github.com/errored-attempt', domain='github.com'),
+			CandidateSource(title='Retried', url='https://github.com/retried-only', domain='github.com'),
+		],
+	)
 	history = AgentHistoryList(
 		status='completed',
-		text='Browser Use is an open-source browser agent.',
-		output='Browser Use is an open-source browser agent.',
+		text='done',
+		output=structured,
+		steps=1,
+		duration_s=0.5,
+		usage={'input': 40, 'output': 20, 'cache_read': 0, 'cache_write': 0, 'requests': 1},
+		cost_usd=0.0001,
+		partial=None,
+		error=None,
+		messages=messages,
+		success=True,
+		output_schema=AgentResearchOutput,
+	)
+
+	parsed = parse_agent_history(history, allowed_domains=('github.com',), model_name='openai:gpt-4o-mini')
+	assert parsed.sources == []
+	assert parsed.findings == []
+	assert parsed.execution_metadata.unverified_sources_dropped == 3
+	assert parsed.execution_metadata.unverified_findings_dropped == 1
+
+
+def test_parse_agent_history_distinguishes_visited_extracted_and_verified_statuses() -> None:
+	messages: list[ModelMessage] = [
+		ModelRequest(
+			parts=[
+				# Verified: navigated + content extracted + cited by finding
+				ToolReturnPart(
+					'python',
+					content=(
+						'{"url": "https://docs.python.org/3/library/asyncio.html", '
+						'"title": "asyncio — Asynchronous I/O", '
+						'"excerpt": "asyncio is a library to write concurrent code using async/await syntax."}'
+					),
+				),
+				# Content extracted only (not cited by any finding or structured source)
+				ToolReturnPart(
+					'python',
+					content=(
+						'Extracted from https://pypi.org/project/fastapi/ : '
+						'FastAPI framework, high performance, easy to learn, fast to code.'
+					),
+				),
+				# Bare navigation only (no content extracted)
+				ToolReturnPart('python', content='URL: https://github.com/browser-use/browser-use'),
+			]
+		),
+		ModelResponse(
+			parts=[
+				TextPart('Mentioned unvisited https://github.com/model-hallucinated-url'),
+			]
+		),
+	]
+	structured = AgentResearchOutput(
+		summary='Asyncio provides async/await primitives in Python.',
+		findings=[
+			CandidateFinding(
+				title='Asyncio documentation',
+				description='Covers event loops and tasks.',
+				relevant_url='https://docs.python.org/3/library/asyncio.html',
+			),
+			CandidateFinding(
+				title='Missing URL claim',
+				description='Should drop finding without evidence URL.',
+				relevant_url=None,
+			),
+			CandidateFinding(
+				title='Unverified claim',
+				description='Should drop finding citing hallucinated URL.',
+				relevant_url='https://github.com/model-hallucinated-url',
+			),
+			CandidateFinding(
+				title='Disallowed domain',
+				description='Should drop disallowed domain URL.',
+				relevant_url='https://evil.example.org/steal',
+			),
+		],
+		sources=[
+			CandidateSource(
+				title='Python Asyncio Docs',
+				url='https://docs.python.org/3/library/asyncio.html',
+				domain='docs.python.org',
+			),
+			CandidateSource(
+				title='Hallucinated Source',
+				url='https://github.com/model-hallucinated-url',
+				domain='github.com',
+			),
+			CandidateSource(title='Disallowed Source', url='https://evil.example.org/steal', domain='evil.example.org'),
+		],
+	)
+	history = AgentHistoryList(
+		status='completed',
+		text='done',
+		output=structured,
+		steps=3,
+		duration_s=1.25,
+		usage={'input': 100, 'output': 50, 'cache_read': 20, 'cache_write': 0, 'requests': 3},
+		cost_usd=0.0012,
+		partial=None,
+		error=None,
+		messages=messages,
+		success=True,
+		output_schema=AgentResearchOutput,
+	)
+
+	parsed = parse_agent_history(
+		history,
+		allowed_domains=('docs.python.org', 'github.com', 'pypi.org'),
+		model_name='openai:gpt-4o-mini',
+	)
+	assert parsed.summary == 'Asyncio provides async/await primitives in Python.'
+
+	sources_by_url = {s.url: s for s in parsed.sources}
+	assert set(sources_by_url) == {
+		'https://docs.python.org/3/library/asyncio.html',
+		'https://pypi.org/project/fastapi/',
+		'https://github.com/browser-use/browser-use',
+	}
+	assert sources_by_url['https://docs.python.org/3/library/asyncio.html'].status == SourceStatus.VERIFIED
+	assert sources_by_url['https://docs.python.org/3/library/asyncio.html'].title == 'Python Asyncio Docs'
+	assert sources_by_url['https://pypi.org/project/fastapi/'].status == SourceStatus.CONTENT_EXTRACTED
+	assert sources_by_url['https://github.com/browser-use/browser-use'].status == SourceStatus.VISITED
+
+	assert len(parsed.findings) == 1
+	assert parsed.findings[0].relevant_url == 'https://docs.python.org/3/library/asyncio.html'
+	assert parsed.findings[0].source_status == SourceStatus.VERIFIED
+
+	meta = parsed.execution_metadata
+	assert meta.duration_ms == 1250
+	assert meta.steps_completed == 3
+	assert meta.model == 'openai:gpt-4o-mini'
+	assert meta.input_tokens == 100
+	assert meta.output_tokens == 50
+	assert meta.cache_read_tokens == 20
+	assert meta.model_requests == 3
+	assert meta.cost_usd == 0.0012
+	assert meta.navigations_confirmed == 3
+	assert meta.unverified_findings_dropped == 3
+	assert meta.unverified_sources_dropped == 2
+
+
+def test_parse_agent_history_handles_malformed_structured_output_safely() -> None:
+	"""Malformed structured output must fall back to plain summary without crashing."""
+	history = AgentHistoryList(
+		status='completed',
+		text='Fallback research summary text.',
+		output={'unexpected': 'shape', 'findings': 'not-a-list'},
 		steps=1,
 		duration_s=0.5,
 		usage={'input': 10, 'output': 10, 'cache_read': 0, 'cache_write': 0, 'requests': 1},
 		cost_usd=0.0,
 		partial=None,
 		error=None,
-		messages=messages,
+		messages=[],
 		success=True,
-		output_schema=str,
+		output_schema=AgentResearchOutput,
 	)
-	parsed = parse_agent_history(history, allowed_domains=('github.com',), model_name='openai:gpt-4o-mini')
-	assert parsed.summary == 'Browser Use is an open-source browser agent.'
+	confirmed = [
+		NavigationEvent(
+			url='https://github.com/browser-use/browser-use',
+			domain='github.com',
+			confirmed=True,
+			content_extracted=False,
+			source_channel='browser_stats',
+		)
+	]
+	parsed = parse_agent_history(
+		history,
+		allowed_domains=('github.com',),
+		model_name='openai:gpt-4o-mini',
+		confirmed_navigations=confirmed,
+		navigations_confirmed=1,
+	)
+	assert parsed.summary == 'Fallback research summary text.'
 	assert parsed.findings == []
-	assert [s.url for s in parsed.sources] == ['https://github.com/browser-use/browser-use']
+	assert len(parsed.sources) == 1
+	assert parsed.sources[0].url == 'https://github.com/browser-use/browser-use'
+	assert parsed.sources[0].status == SourceStatus.VISITED
 
 
-async def test_browser_use_executor_runs_agent_tracks_steps_and_closes_resources(
+async def test_browser_use_executor_runs_agent_tracks_steps_telemetry_and_closes_resources(
 	monkeypatch: pytest.MonkeyPatch,
 ) -> None:
 	_clear_provider_keys(monkeypatch)
@@ -179,6 +340,13 @@ async def test_browser_use_executor_runs_agent_tracks_steps_and_closes_resources
 	class FakeAgent:
 		def __init__(self) -> None:
 			self.closed = False
+			self._reports = SimpleNamespace(
+				stats=SimpleNamespace(
+					urls=['https://github.com/trending'],
+					navigations=1,
+					nav_errors={},
+				)
+			)
 
 		async def run(self, max_steps: int = 100, timeout: float = 1700) -> AgentHistoryList:
 			captured['max_steps'] = max_steps
@@ -187,9 +355,19 @@ async def test_browser_use_executor_runs_agent_tracks_steps_and_closes_resources
 			output = AgentResearchOutput(
 				summary='Trending repositories inspected.',
 				findings=[
-					Finding(title='Trending', description='Reviewed trending repos.', relevant_url='https://github.com/trending')
+					CandidateFinding(
+						title='Trending',
+						description='Reviewed trending repos.',
+						relevant_url='https://github.com/trending?since=daily',
+					)
 				],
-				sources=[Source(title='GitHub Trending', url='https://github.com/trending', domain='github.com')],
+				sources=[
+					CandidateSource(
+						title='GitHub Trending',
+						url='https://github.com/trending?since=daily',
+						domain='github.com',
+					)
+				],
 			)
 			return AgentHistoryList(
 				status='completed',
@@ -197,12 +375,19 @@ async def test_browser_use_executor_runs_agent_tracks_steps_and_closes_resources
 				output=output,
 				steps=1,
 				duration_s=0.8,
-				usage={'input': 20, 'output': 20, 'cache_read': 0, 'cache_write': 0, 'requests': 1},
+				usage={'input': 20, 'output': 20, 'cache_read': 5, 'cache_write': 0, 'requests': 1},
 				cost_usd=0.0005,
 				partial=None,
 				error=None,
 				messages=[
-					ModelRequest(parts=[ToolReturnPart('python', content='URL: https://github.com/trending')]),
+					ModelRequest(
+						parts=[
+							ToolReturnPart(
+								'python',
+								content='Page title: Trending repositories on GitHub today (https://github.com/trending?since=daily)',
+							)
+						]
+					),
 				],
 				success=True,
 				output_schema=AgentResearchOutput,
@@ -234,7 +419,11 @@ async def test_browser_use_executor_runs_agent_tracks_steps_and_closes_resources
 	assert outcome.status == 'completed'
 	assert outcome.result is not None
 	assert outcome.result.summary == 'Trending repositories inspected.'
-	assert [s.url for s in outcome.result.sources] == ['https://github.com/trending']
+	assert [s.url for s in outcome.result.sources] == ['https://github.com/trending?since=daily']
+	assert outcome.result.sources[0].status == SourceStatus.VERIFIED
+	assert outcome.execution_metadata is not None
+	assert outcome.execution_metadata.navigations_confirmed == 1
+	assert outcome.execution_metadata.cost_usd == 0.0005
 	assert captured['max_steps'] == 5
 	assert captured['timeout'] == 30.0
 	assert captured['browser'].domains.allowed == ('github.com',)

@@ -10,13 +10,14 @@ import os
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 
 from browser_use import Agent, Browser, ChatAnthropic, ChatBrowserUse, ChatGoogle, ChatOpenAI
 from browser_use.exceptions import BrowserConfigError, MissingAPIKeyError
 from webpilot.config import Settings, redact_secrets
-from webpilot.schemas.research import AgentResearchOutput, ResearchResult
-from webpilot.services.result_parser import parse_agent_history
+from webpilot.schemas.research import AgentResearchOutput, ExecutionMetadata, NavigationEvent, ResearchResult
+from webpilot.services.result_parser import normalize_allowed_url, parse_agent_history
 
 logger = logging.getLogger('webpilot.services.agent_executor')
 
@@ -36,6 +37,7 @@ class ExecutionOutcome:
 
 	status: Literal['completed', 'failed']
 	result: ResearchResult | None = None
+	execution_metadata: ExecutionMetadata | None = None
 	error_code: str | None = None
 	error_message: str | None = None
 	steps_completed: int = 0
@@ -94,8 +96,8 @@ def build_read_only_instructions(allowed_domains: tuple[str, ...]) -> str:
 		'or inspect local files or environment variables.\n'
 		'5. Only cite source URLs that you actually navigated to and observed in the browser during this run. '
 		'Never guess or fabricate URLs.\n'
-		'6. Return your final answer matching the structured output schema with a clear summary, concise findings, '
-		'and verified visited sources.'
+		'6. Return your final answer matching the structured output schema with a clear summary, concise findings '
+		'(each referencing a visited relevant_url), and verified visited sources.'
 	)
 
 
@@ -187,6 +189,62 @@ def build_browser(settings: Settings, allowed_domains: tuple[str, ...]) -> Brows
 	)
 
 
+def _extract_runtime_navigation_telemetry(
+	agent: Any,
+	allowed_domains: tuple[str, ...],
+) -> tuple[list[NavigationEvent], int, dict[str, int]]:
+	"""Extract confirmed CDP/helper navigation evidence from Browser Use RunStats."""
+	stats = getattr(getattr(agent, '_reports', None), 'stats', None)
+	if stats is None:
+		return [], 0, {}
+
+	events: list[NavigationEvent] = []
+	for raw_url in getattr(stats, 'urls', ()) or ():
+		normalized = normalize_allowed_url(str(raw_url), allowed_domains)
+		if normalized is None:
+			continue
+		clean_url, domain = normalized
+		events.append(
+			NavigationEvent(
+				url=clean_url,
+				domain=domain,
+				confirmed=True,
+				content_extracted=False,
+				source_channel='browser_stats',
+			)
+		)
+
+	nav_count = int(getattr(stats, 'navigations', 0) or 0)
+	nav_errors = {str(k): int(v) for k, v in dict(getattr(stats, 'nav_errors', {}) or {}).items()}
+	return events, nav_count, nav_errors
+
+
+def _metadata_from_history(
+	history: Any,
+	*,
+	model_label: str,
+	nav_count: int,
+	nav_errors: dict[str, int],
+) -> ExecutionMetadata:
+	usage = dict(getattr(history, 'usage', {}) or {})
+	duration_s = float(getattr(history, 'duration_s', 0.0) or 0.0)
+	steps = int(getattr(history, 'steps', 0) or 0)
+	cost_raw = getattr(history, 'cost_usd', None)
+	return ExecutionMetadata(
+		duration_ms=int(round(max(duration_s, 0.0) * 1000)),
+		steps_completed=max(steps, 0),
+		model=model_label,
+		executed_at=datetime.now(UTC),
+		input_tokens=int(usage.get('input', 0) or 0),
+		output_tokens=int(usage.get('output', 0) or 0),
+		cache_read_tokens=int(usage.get('cache_read', 0) or 0),
+		model_requests=int(usage.get('requests', 0) or 0),
+		cost_usd=float(cost_raw) if isinstance(cost_raw, (int, float)) else None,
+		navigations_confirmed=nav_count,
+		navigation_errors=nav_errors,
+	)
+
+
 class BrowserUseExecutor:
 	"""Concrete AgentExecutor backed by browser_use.Agent and browser_use.Browser."""
 
@@ -243,22 +301,39 @@ class BrowserUseExecutor:
 				agent.run(max_steps=max_steps, timeout=timeout_seconds),
 				timeout=timeout_seconds + 20.0,
 			)
+			confirmed_navs, nav_count, nav_errors = _extract_runtime_navigation_telemetry(agent, allowed_domains)
 			steps_completed = int(getattr(history, 'steps', 0) or 0)
 			duration_ms = int(round(max(float(getattr(history, 'duration_s', 0.0) or 0.0), 0.0) * 1000))
 			status_value = getattr(history, 'status', 'error')
 
 			if status_value == 'completed':
-				parsed = parse_agent_history(history, allowed_domains=allowed_domains, model_name=model_label)
+				parsed = parse_agent_history(
+					history,
+					allowed_domains=allowed_domains,
+					model_name=model_label,
+					confirmed_navigations=confirmed_navs,
+					navigations_confirmed=nav_count,
+					navigation_errors=nav_errors,
+				)
 				return ExecutionOutcome(
 					status='completed',
 					result=parsed,
+					execution_metadata=parsed.execution_metadata,
 					steps_completed=parsed.execution_metadata.steps_completed,
 					duration_ms=parsed.execution_metadata.duration_ms,
 				)
 
+			failure_meta = _metadata_from_history(
+				history,
+				model_label=model_label,
+				nav_count=nav_count,
+				nav_errors=nav_errors,
+			)
+
 			if status_value == 'timeout':
 				return ExecutionOutcome(
 					status='failed',
+					execution_metadata=failure_meta,
 					error_code='execution_timeout',
 					error_message=f'Research agent exceeded timeout of {timeout_seconds:.0f}s before completing.',
 					steps_completed=steps_completed,
@@ -268,6 +343,7 @@ class BrowserUseExecutor:
 			if status_value == 'max_steps':
 				return ExecutionOutcome(
 					status='failed',
+					execution_metadata=failure_meta,
 					error_code='max_steps_exceeded',
 					error_message=f'Research agent reached max_steps ({max_steps}) without delivering a final result.',
 					steps_completed=steps_completed,
@@ -277,6 +353,7 @@ class BrowserUseExecutor:
 			raw_err = getattr(history, 'error', None) or 'Browser agent failed to complete the research task.'
 			return ExecutionOutcome(
 				status='failed',
+				execution_metadata=failure_meta,
 				error_code='agent_execution_failed',
 				error_message=redact_secrets(str(raw_err))[:400],
 				steps_completed=steps_completed,

@@ -41,16 +41,17 @@ Browser agent libraries give developers low-level browser control, but turning a
 
 ## Project Status
 
-> **Current Stage — Milestone 2 Complete (Live Research Validation Pending)**
+> **Current Stage — Milestone 2.1 Complete (Source Provenance & Telemetry Hardened; Live Run Pending)**
 
 | Layer | Status | Scope & Notes |
 | --- | --- | --- |
 | **M1 — Foundation** | Completed | Git setup, architecture/security/roadmap docs, FastAPI app, safety policy, temporary `TaskStore` |
-| **M2 — Research Execution Engine** | Completed | `ResearchTaskWorker`, `BrowserUseExecutor`, real step-log tracking, `ResearchResult` parser, 50 mocked tests |
-| **Live Research Validation** | Pending | End-to-end live run awaiting local `.env` LLM API key configuration |
-| **M3 — Persistent Storage** | Planned | PostgreSQL + SQLAlchemy `TaskStore`, Redis queue, paginated task history |
-| **M4–M5 — Dashboard & Live View** | Planned | Next.js + TypeScript + shadcn/ui Command Center with WebSocket live browser monitoring |
-| **M6–M7 — Approvals & Production** | Planned | Human-in-the-loop checkpoints, workflow templates, evaluation suite, Docker isolation |
+| **M2 — Research Execution Engine** | Completed | `ResearchTaskWorker`, `BrowserUseExecutor`, real step-log tracking, cancellation, timeout handling |
+| **M2.1 — Source Provenance & Telemetry** | Completed | Fail-closed navigation verification (`visited` / `content_extracted` / `verified`), evidence-backed findings, token/cost tracking, 52 mocked tests |
+| **M2.2 — Live Research Validation** | Pending | End-to-end live benchmark awaiting local `.env` LLM API key configuration |
+| **M3 — Persistent Storage** | Planned | PostgreSQL + SQLAlchemy `TaskStore`, durable queue, paginated task history |
+| **M4 — Security Isolation & Quotas** | Planned | Containerized workers, network egress controls, auth, rate limiting |
+| **M5–M8 — Dashboard, Observability & Benchmarks** | Planned | Next.js Command Center, WebSockets, comparison reports, multi-model benchmarks |
 
 ---
 
@@ -244,24 +245,52 @@ curl -X POST http://127.0.0.1:8000/api/tasks/<task_id>/cancel
       {
         "title": "Pydantic AI",
         "description": "Type-safe agent framework built on Pydantic...",
-        "relevant_url": "https://ai.pydantic.dev/"
+        "relevant_url": "https://ai.pydantic.dev/",
+        "source_status": "verified",
+        "evidence_excerpt": "PydanticAI is a Python agent framework designed to make it less painful to build production grade applications with Generative AI."
       }
     ],
     "sources": [
       {
         "title": "Pydantic AI Documentation",
         "url": "https://ai.pydantic.dev/",
-        "domain": "ai.pydantic.dev"
+        "domain": "ai.pydantic.dev",
+        "status": "verified",
+        "evidence_excerpt": "PydanticAI is a Python agent framework designed to make it less painful to build production grade applications with Generative AI."
       }
     ],
     "execution_metadata": {
       "duration_ms": 28140,
       "steps_completed": 4,
       "model": "openai:gpt-4o-mini",
-      "executed_at": "2026-11-30T11:20:28Z"
+      "executed_at": "2026-11-30T11:20:28Z",
+      "input_tokens": 2450,
+      "output_tokens": 410,
+      "cache_read_tokens": 0,
+      "model_requests": 4,
+      "cost_usd": 0.0006,
+      "navigations_confirmed": 2,
+      "navigation_errors": {},
+      "unverified_findings_dropped": 0,
+      "unverified_sources_dropped": 0
     }
   },
   "error": null,
+  "execution_metadata": {
+    "duration_ms": 28140,
+    "steps_completed": 4,
+    "model": "openai:gpt-4o-mini",
+    "executed_at": "2026-11-30T11:20:28Z",
+    "input_tokens": 2450,
+    "output_tokens": 410,
+    "cache_read_tokens": 0,
+    "model_requests": 4,
+    "cost_usd": 0.0006,
+    "navigations_confirmed": 2,
+    "navigation_errors": {},
+    "unverified_findings_dropped": 0,
+    "unverified_sources_dropped": 0
+  },
   "persistence_mode": "in_memory_temporary"
 }
 ```
@@ -324,8 +353,8 @@ uv run ruff check webpilot tests/product
 uv run pyright webpilot tests/product
 ```
 
-Current Milestone 2 verification results:
-- **`tests/product`**: **50 passed, 1 skipped** (`test_live_research.py` is opt-in)
+Current Milestone 2.1 verification results:
+- **`tests/product`**: **52 passed, 1 skipped** (`test_live_research.py` is opt-in)
 - **`ruff format --check` & `ruff check`**: **Passed** across all `webpilot/` and `tests/product/` files
 - **`pyright webpilot tests/product`**: **0 errors, 0 warnings, 0 informations**
 
@@ -349,12 +378,15 @@ uv run pytest tests/ci -m "not chrome" -n auto
 | Milestone | Deliverable | Status |
 | --- | --- | --- |
 | **M1 — Foundation** | Git repo, architecture & security docs, FastAPI control plane, validation, tests | Completed |
-| **M2 — Research Engine** | Async worker, `BrowserUseExecutor`, live step tracking, verified `ResearchResult` | Completed (Live check pending) |
-| **M3 — Persistence & Queue** | PostgreSQL + SQLAlchemy `TaskStore`, Redis queue, task history API | Planned |
-| **M4 — AI Dashboard** | Next.js + TypeScript + Tailwind + shadcn/ui Task Command Center | Planned |
-| **M5 — Live Observability** | WebSocket event stream, live URL/step timeline, browser viewport preview | Planned |
-| **M6 — Governance & Templates** | Human approval checkpoints, audit trails, reusable research templates | Planned |
-| **M7 — Production Release** | Evaluation harness, token/cost analytics, Docker egress-isolated containers, CI | Planned |
+| **M2 — Research Engine** | Async worker, `BrowserUseExecutor`, live step tracking, cancellation, timeouts | Completed |
+| **M2.1 — Source Provenance & Telemetry** | Fail-closed navigation verification (`visited` / `content_extracted` / `verified`), token/cost metrics | Completed |
+| **M2.2 — Real-Browser Benchmark** | Controlled-website integration test and live LLM research validation | Next |
+| **M3 — Persistence & Queue** | PostgreSQL + SQLAlchemy `TaskStore`, durable queue, task history API | Planned |
+| **M4 — Security & Quotas** | Isolated worker containers, egress proxy, API auth, rate limiting | Planned |
+| **M5 — Next.js Command Center** | Next.js + TypeScript + Tailwind + shadcn/ui dashboard & exports | Planned |
+| **M6 — Live Observability** | WebSocket event stream, live URL/step timeline, browser viewport preview | Planned |
+| **M7 — Deep Research & Approvals** | Comparison reports, quick/deep budgets, human-in-the-loop approval checkpoints | Planned |
+| **M8 — Benchmarking & Production** | Multi-model evaluation dashboard, Docker Compose deployment, CI | Planned |
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full details.
 

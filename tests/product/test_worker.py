@@ -10,7 +10,7 @@ import pytest
 
 from webpilot.config import Settings
 from webpilot.main import create_app
-from webpilot.schemas.research import ExecutionMetadata, Finding, ResearchResult, Source
+from webpilot.schemas.research import ExecutionMetadata, Finding, ResearchResult, Source, SourceStatus
 from webpilot.schemas.tasks import TaskStatus
 from webpilot.services.agent_executor import ExecutionOutcome, ProgressCallback
 from webpilot.services.research import InMemoryTaskStore, InvalidTaskTransitionError, TaskRecord
@@ -84,6 +84,7 @@ class ControllableExecutor:
 							title='Primary finding',
 							description=f'Verified public information on {allowed_domains[0]}.',
 							relevant_url=f'https://{allowed_domains[0]}/research',
+							source_status=SourceStatus.VERIFIED,
 						)
 					],
 					sources=[
@@ -91,6 +92,7 @@ class ControllableExecutor:
 							title='Verified Source',
 							url=f'https://{allowed_domains[0]}/research',
 							domain=allowed_domains[0],
+							status=SourceStatus.VERIFIED,
 						)
 					],
 					execution_metadata=ExecutionMetadata(
@@ -98,6 +100,7 @@ class ControllableExecutor:
 						steps_completed=2,
 						model='mock:model',
 						executed_at=datetime.now(UTC),
+						navigations_confirmed=1,
 					),
 				),
 			)

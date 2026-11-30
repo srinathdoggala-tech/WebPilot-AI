@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from webpilot.schemas.research import ResearchResult
+from webpilot.schemas.research import ExecutionMetadata, ResearchResult
 
 
 class TaskStatus(StrEnum):
@@ -81,6 +81,7 @@ class TaskResponse(BaseModel):
 	timeout_seconds: float
 	result: ResearchResult | None = None
 	error: TaskError | None = None
+	execution_metadata: ExecutionMetadata | None = None
 	persistence_mode: Literal['in_memory_temporary']
 
 

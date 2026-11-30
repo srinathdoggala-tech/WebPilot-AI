@@ -62,7 +62,7 @@ flowchart LR
 - **`webpilot/services/research.py`**: Enforces read-only policy rules, bare-hostname domain validation, queue capacity checks, and strict lifecycle transitions (`ALLOWED_TRANSITIONS`) on `InMemoryTaskStore`.
 - **`webpilot/services/worker.py`**: Lightweight `asyncio` background worker using `asyncio.Semaphore(max_concurrent_tasks)` so HTTP requests return immediately while browser runs stay bounded.
 - **`webpilot/services/agent_executor.py`**: Connects to `browser_use.Agent` and `browser_use.Browser`, resolves configured LLM keys without logging secrets, forwards `browser_use.agent.loop` step logs per task via `ContextVar`, enforces timeouts, and always closes `Agent`/browser resources in `finally`.
-- **`webpilot/services/result_parser.py`**: Parses `AgentHistoryList` (`structured_output` or plain-text fallback), extracts observed HTTP/HTTPS URLs from `messages`, filters out disallowed or unvisited URLs, and builds `ResearchResult`.
+- **`webpilot/services/result_parser.py`**: Parses `AgentHistoryList` (`structured_output` or safe fallback on malformed output), extracts confirmed browser navigation evidence exclusively from `RunStats.urls` and successful non-error `ToolReturnPart` outputs (ignoring model `TextPart`/`ToolCallPart`), fails closed when navigation evidence is absent, assigns `visited` / `content_extracted` / `verified` source statuses, drops findings lacking evidence-backed URLs, and records token/cost/navigation telemetry in `ExecutionMetadata`.
 
 > **Known Security Limitation:** Per `browser_use/domains.py`, `DomainRules` restricts main-frame navigations and REPL helpers; it does not isolate subresource requests or Python REPL networking. Local execution is not a sandbox.
 

@@ -91,6 +91,7 @@ class ResearchTaskWorker:
 						steps_completed=outcome.steps_completed,
 						duration_ms=outcome.duration_ms,
 						result=outcome.result,
+						execution_metadata=outcome.execution_metadata or outcome.result.execution_metadata,
 					)
 					logger.info(
 						'Completed research task task_id=%s steps=%d duration_ms=%s',
@@ -110,6 +111,7 @@ class ResearchTaskWorker:
 						steps_completed=outcome.steps_completed,
 						duration_ms=outcome.duration_ms,
 						error=err,
+						execution_metadata=outcome.execution_metadata,
 					)
 					logger.warning(
 						'Failed research task task_id=%s error_code=%s',

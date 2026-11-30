@@ -1,6 +1,6 @@
 # WebPilot AI — Product Roadmap
 
-WebPilot AI is developed in controlled milestones so each architectural layer is tested and verified before adding the next.
+WebPilot AI is developed in controlled milestones so each architectural layer is verified before adding the next.
 
 ---
 
@@ -11,43 +11,53 @@ WebPilot AI is developed in controlled milestones so each architectural layer is
 
 ---
 
-## Milestone 2 — Research Execution Engine (Current / Completed)
-**Goal:** Execute real read-only research tasks asynchronously using the upstream `browser_use` engine.
+## Milestone 2 — Research Execution Engine (Completed)
 - Strict task lifecycle state machine (`queued`, `running`, `completed`, `failed`, `cancelled`) and `POST /api/tasks/{task_id}/cancel`.
 - Lightweight `asyncio` background worker (`ResearchTaskWorker`) with bounded concurrency and queue capacity limits.
-- `BrowserUseExecutor` integrating `browser_use.Agent`, `browser_use.Browser`, read-only/prompt-injection instructions, `allowed_domains`, step-log progress tracking, timeouts, and guaranteed cleanup.
-- Structured `ResearchResult` extraction (`summary`, `findings`, verified visited `sources`, `execution_metadata`) and sanitized error reporting.
-- Mocked unit & integration test suite (`tests/product/`) plus opt-in live research test.
+- `BrowserUseExecutor` integrating `browser_use.Agent` and `browser_use.Browser` with `allowed_domains`, step-log tracking, timeouts, and cleanup.
 
 ---
 
-## Milestone 3 — Task State Management & Database (Next)
-**Goal:** Replace temporary in-memory storage with durable persistence and queued execution.
-- Introduce PostgreSQL + SQLAlchemy models and migrations for tasks, steps, sources, and errors.
-- Add Redis + task queue (ARQ or Celery) for persistent worker dispatch, retries, and cancellation.
-- Add task listing (`GET /api/tasks`) with pagination and status filtering.
+## Milestone 2.1 — Source Provenance & Telemetry Hardening (Current / Completed)
+- **Strict fail-closed source verification**: Confirmed navigations are recorded separately from model-generated text (`RunStats.urls` + successful non-error `ToolReturnPart`s); `TextPart` and `ToolCallPart` intent are ignored.
+- **Zero fallback to unverified citations**: When navigation evidence is empty, zero verified sources or findings are returned.
+- **Provenance states**: Distinguish `visited`, `content_extracted`, and `verified` source statuses, and require every `Finding` to reference an evidence-backed `relevant_url`.
+- **Observability & cost capture**: Record token counts, `cost_usd`, `navigations_confirmed`, `navigation_errors`, and dropped unverified counts on `ExecutionMetadata`.
 
 ---
 
-## Milestone 4 — Next.js Dashboard
-**Goal:** Deliver the user-facing WebPilot AI Command Center.
-- Scaffold Next.js (TypeScript, Tailwind CSS, shadcn/ui) frontend.
-- Core views: Overview, New Task, Research Results, and History.
+## Milestone 2.2 — Real-Browser Benchmark & Evaluation Harness (Next)
+- Repeatable controlled-website integration benchmark and live LLM research validation.
+- Verify cancellation, timeouts, invalid domains, browser cleanup, and malformed output under real Chromium execution.
 
 ---
 
-## Milestone 5 — Live Browser Monitoring & WebSockets
-**Goal:** Stream real-time execution visibility from the worker to the dashboard.
-- Emit structured step events, current URL, status updates, and periodic screenshots over WebSockets.
+## Milestone 3 — PostgreSQL Persistence & Durable Worker Queue
+- Replace temporary in-memory `TaskStore` with PostgreSQL + SQLAlchemy models and migrations for tasks, findings, sources, and execution telemetry.
+- Introduce durable worker queuing (ARQ or Celery + Redis) when separating browser workers from the API process, with retries, idempotency, and interrupted-task recovery.
 
 ---
 
-## Milestone 6 — Workflow Templates & Human Approval System
-**Goal:** Add reusable workflows and explicit human-in-the-loop governance.
-- Ready-made research workflows and approval checkpoints before any consequential action.
+## Milestone 4 — Execution Security Isolation, Auth & Quotas
+- Containerized / VM-isolated browser workers with non-root execution, network egress controls, and ephemeral browser profiles.
+- API authentication, rate limiting, and per-user task quotas.
 
 ---
 
-## Milestone 7 — Evaluation, Observability & Production Deployment
-**Goal:** Harden security, benchmark reliability, and prepare portfolio/production deployment.
-- Automated evaluation harness in `evaluation/`, cost/token analytics, and Docker container isolation.
+## Milestone 5 — Next.js Command Center
+- Next.js + TypeScript + Tailwind CSS + shadcn/ui dashboard with task creation, report history, evidence inspection, and Markdown/JSON/PDF exports.
+
+---
+
+## Milestone 6 — Live Browser Observability
+- WebSocket / SSE stream for live current URL, step timeline, screenshots, and error traces.
+
+---
+
+## Milestone 7 — Deep Research, Comparison & Approval Workflows
+- Evidence-first comparison tables, quick vs. deep research budgets, and human-in-the-loop approval checkpoints.
+
+---
+
+## Milestone 8 — Multi-Model Benchmarking & Production Deployment
+- Side-by-side OpenAI / Anthropic / Google evaluation dashboard, Docker Compose production deployment, and CI.

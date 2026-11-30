@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from typing import Protocol
 
 from webpilot.config import Settings
-from webpilot.schemas.research import ResearchResult
+from webpilot.schemas.research import ExecutionMetadata, ResearchResult
 from webpilot.schemas.tasks import TaskCreateRequest, TaskError, TaskResponse, TaskStatus
 
 logger = logging.getLogger('webpilot.services.research')
@@ -113,6 +113,7 @@ class TaskRecord:
 	steps_completed: int = 0
 	result: ResearchResult | None = None
 	error: TaskError | None = None
+	execution_metadata: ExecutionMetadata | None = None
 
 	def to_response(self) -> TaskResponse:
 		return TaskResponse(
@@ -132,6 +133,7 @@ class TaskRecord:
 			timeout_seconds=self.timeout_seconds,
 			result=self.result,
 			error=self.error,
+			execution_metadata=self.execution_metadata,
 			persistence_mode='in_memory_temporary',
 		)
 
@@ -161,6 +163,7 @@ class TaskStore(Protocol):
 		duration_ms: int | None = None,
 		result: ResearchResult | None = None,
 		error: TaskError | None = None,
+		execution_metadata: ExecutionMetadata | None = None,
 	) -> TaskRecord:
 		"""Validate and apply an atomic lifecycle state transition."""
 		...
@@ -217,6 +220,7 @@ class InMemoryTaskStore:
 		duration_ms: int | None = None,
 		result: ResearchResult | None = None,
 		error: TaskError | None = None,
+		execution_metadata: ExecutionMetadata | None = None,
 	) -> TaskRecord:
 		with self._lock:
 			record = self._tasks.get(task_id)
@@ -237,6 +241,12 @@ class InMemoryTaskStore:
 				if computed_duration_ms is None and started_at is not None:
 					computed_duration_ms = int(round(max((now - started_at).total_seconds(), 0.0) * 1000))
 
+			resolved_metadata = (
+				execution_metadata
+				if execution_metadata is not None
+				else (result.execution_metadata if result is not None else record.execution_metadata)
+			)
+
 			updated = replace(
 				record,
 				status=new_status,
@@ -248,6 +258,7 @@ class InMemoryTaskStore:
 				steps_completed=steps_completed if steps_completed is not None else record.steps_completed,
 				result=result if result is not None else record.result,
 				error=error if error is not None else record.error,
+				execution_metadata=resolved_metadata,
 			)
 			self._tasks[task_id] = updated
 			return updated
