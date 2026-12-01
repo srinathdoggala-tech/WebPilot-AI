@@ -38,3 +38,19 @@ jobs:
         run: uv run --no-sync pytest tests/product -v
       - name: Deterministic evaluation benchmark
         run: uv run --no-sync python -m evaluation.benchmark --mode deterministic --output-dir /tmp/webpilot-eval
+
+  frontend-typecheck-and-build:
+    name: Command Center TypeScript & Next.js build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: TypeScript type check
+        run: npm run lint
+      - name: Production Next.js build
+        run: npm run build

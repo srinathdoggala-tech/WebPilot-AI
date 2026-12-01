@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="static/webpilot-banner.jpg" alt="WebPilot AI — Autonomous Browser Research & Workflow Automation" width="100%" />
+<img src="https://raw.githubusercontent.com/srinathdoggala-tech/WebPilot-AI/main/static/webpilot-banner.jpg" alt="WebPilot AI — Autonomous Browser Research & Workflow Automation" width="100%" />
 
 <br />
 
@@ -39,24 +39,25 @@ Turning autonomous browser agents into a dependable product requires a dedicated
 
 ## Project Status
 
-> **Current Stage — Milestone 2.2 Harness Ready (Deterministic Suite Verified; Live Run Pending API Key)**
+> **Current Stage — Milestone 3 (Durable SQLAlchemy Storage) & Milestone 5 (Next.js Command Center) Implemented**
 
 | Layer | Status | Scope & Notes |
 | --- | --- | --- |
-| **M1 — Foundation** | Completed | Git setup, architecture/security/roadmap docs, FastAPI app, safety policy, temporary `TaskStore` |
+| **M1 — Foundation** | Completed | Git setup, architecture/security/roadmap docs, FastAPI app, safety policy, `TaskStore` boundary |
 | **M2 — Research Execution Engine** | Completed | `ResearchTaskWorker`, `BrowserUseExecutor`, real step-log tracking, cancellation, timeout handling |
 | **M2.1 — Source Provenance & Telemetry** | Completed | Fail-closed navigation verification (`visited` / `content_extracted` / `verified`), evidence-backed findings, token/cost tracking |
 | **M2.2 — Benchmark & Evaluation Harness** | Harness Ready (Live Pending) | Controlled HTTP site, prompt-injection fixture, JSON/Markdown reports; live Chromium+LLM run awaits `.env` key |
-| **M3 — Persistent Storage** | Planned | PostgreSQL + SQLAlchemy `TaskStore`, durable queue, paginated task history |
+| **M3 — Persistent Storage** | Completed | `SqlAlchemyTaskStore` (PostgreSQL + SQLite), normalized findings/sources tables, startup recovery, paginated history |
 | **M4 — Security Isolation & Quotas** | Planned | Containerized workers, network egress controls, auth, rate limiting |
-| **M5–M8 — Dashboard, Observability & Benchmarks** | Planned | Next.js Command Center, WebSockets, comparison reports, multi-model benchmarks |
+| **M5 — Next.js Command Center** | Completed | Next.js + TypeScript + Tailwind CSS dashboard (`frontend/`), live polling, provenance inspector, Markdown/JSON export |
+| **M6–M8 — Live Stream, Approvals & Scale** | Planned | WebSockets, human-in-the-loop approvals, multi-model benchmarks, Docker isolation |
 
 ---
 
 ## Architecture
 
 <p align="center">
-  <img src="static/webpilot-pipeline.jpg" alt="WebPilot AI Research Execution Pipeline" width="100%" />
+  <img src="https://raw.githubusercontent.com/srinathdoggala-tech/WebPilot-AI/main/static/webpilot-pipeline.jpg" alt="WebPilot AI Research Execution Pipeline" width="100%" />
 </p>
 
 ```mermaid
@@ -108,7 +109,7 @@ static/                         # README visuals and assets
 ## Task Lifecycle
 
 <p align="center">
-  <img src="static/webpilot-lifecycle.jpg" alt="WebPilot AI Task Lifecycle and Benchmark Harness" width="100%" />
+  <img src="https://raw.githubusercontent.com/srinathdoggala-tech/WebPilot-AI/main/static/webpilot-lifecycle.jpg" alt="WebPilot AI Task Lifecycle and Benchmark Harness" width="100%" />
 </p>
 
 ```mermaid
@@ -131,7 +132,7 @@ Invalid transitions (such as cancelling a `completed` task or jumping `queued` �
 ## Quickstart
 
 ### Prerequisites
-- **Python 3.11+** (`3.12` recommended per [`.python-version`](.python-version))
+- **Python 3.11+** (`3.12` recommended per [`.python-version`](https://github.com/srinathdoggala-tech/WebPilot-AI/blob/main/.python-version))
 - **[`uv`](https://docs.astral.sh/uv/)** for dependency and virtualenv management
 - **Chrome, Chromium, or Edge** installed locally for `WEBPILOT_BROWSER_MODE=chromium`
 - **An LLM Provider API Key** (OpenAI, Anthropic, or Google Gemini)
@@ -144,7 +145,7 @@ uv sync --all-extras
 
 ### 2. Configure Environment (`.env`)
 
-Copy [`.env.example`](.env.example) to `.env` (already ignored by [`.gitignore`](.gitignore)) and configure one LLM provider:
+Copy [`.env.example`](https://github.com/srinathdoggala-tech/WebPilot-AI/blob/main/.env.example) to `.env` (already ignored by [`.gitignore`](https://github.com/srinathdoggala-tech/WebPilot-AI/blob/main/.gitignore)) and configure one LLM provider:
 
 ```dotenv
 # Example: OpenAI
@@ -223,6 +224,8 @@ curl -X POST http://127.0.0.1:8000/api/tasks/<task_id>/cancel
 | Method | Endpoint | Purpose | Status Codes |
 | --- | --- | --- | --- |
 | `GET` | `/health` | Service health, worker status, concurrency limits | `200` |
+| `GET` | `/api/system/status` | Persistence mode, DB health, queue counts, browser/LLM readiness | `200` |
+| `GET` | `/api/evaluation` | Latest M2.2 benchmark and prompt-injection evaluation report | `200`, `404` |
 | `GET` | `/api/tasks` | List recent tasks with optional `status`, `limit`, `offset` | `200`, `422` |
 | `POST` | `/api/tasks` | Validate & queue a read-only research task | `201`, `400`, `422`, `429` |
 | `GET` | `/api/tasks/{task_id}` | Retrieve live status, step count, result, or sanitized error | `200`, `404` |
@@ -328,6 +331,7 @@ curl -X POST http://127.0.0.1:8000/api/tasks/<task_id>/cancel
 | `WEBPILOT_MAX_ALLOWED_DOMAINS` | `10` | `1` – `50` | Max domains per task request |
 | `WEBPILOT_DEFAULT_ALLOWED_DOMAINS` | `en.wikipedia.org,arxiv.org,github.com,docs.python.org,pypi.org` | comma-separated hostnames | Fallback safe allowlist when `allowed_domains` is omitted |
 | `WEBPILOT_ENABLE_WORKER` | `true` | `true`, `false` | Enable/disable background worker dispatch |
+| `WEBPILOT_DATABASE_URL` | `—` (`DATABASE_URL` / `POSTGRES_URL` fallback) | `postgresql://...` or `sqlite:///...` | Enables durable `SqlAlchemyTaskStore`; falls back to `InMemoryTaskStore` when unset |
 | `WEBPILOT_ENV` | `development` | string | Environment label reported by `/health` |
 | `WEBPILOT_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` | Logging verbosity for `webpilot` |
 
@@ -336,7 +340,7 @@ curl -X POST http://127.0.0.1:8000/api/tasks/<task_id>/cancel
 ## Security & Trust Boundaries
 
 <p align="center">
-  <img src="static/webpilot-provenance.jpg" alt="WebPilot AI Fail-Closed Provenance and Security Guardrails" width="100%" />
+  <img src="https://raw.githubusercontent.com/srinathdoggala-tech/WebPilot-AI/main/static/webpilot-provenance.jpg" alt="WebPilot AI Fail-Closed Provenance and Security Guardrails" width="100%" />
 </p>
 
 WebPilot AI enforces defense-in-depth guardrails in the control plane, while remaining explicit about what is **not** yet isolated:
@@ -351,7 +355,7 @@ WebPilot AI enforces defense-in-depth guardrails in the control plane, while rem
 > - **Domain allowlists are not a network sandbox.** Browser-level domain rules restrict main-frame navigations and navigation helpers—they do not filter subresource requests (`fetch`, images, iframes) or block raw Python networking inside an unisolated REPL.
 > - **Temporary persistence:** Tasks live in memory (`InMemoryTaskStore`) and clear on restart until Milestone 3 adds PostgreSQL.
 
-Read the full threat model in [docs/SECURITY.md](docs/SECURITY.md).
+Read the full threat model in [docs/SECURITY.md](https://github.com/srinathdoggala-tech/WebPilot-AI/blob/main/docs/SECURITY.md).
 
 ---
 
@@ -368,7 +372,7 @@ uv run pyright webpilot evaluation tests/product
 
 ### Deterministic Benchmark & Evaluation Reports
 
-Run the controlled-website + adversarial prompt-injection benchmark and generate JSON & Markdown reports in [`evaluation/reports/`](evaluation/reports/):
+Run the controlled-website + adversarial prompt-injection benchmark and generate JSON & Markdown reports in [`evaluation/reports/`](https://github.com/srinathdoggala-tech/WebPilot-AI/tree/main/evaluation/reports):
 
 ```bash
 uv run python -m evaluation.benchmark --mode deterministic
@@ -399,17 +403,41 @@ Current Milestone 2.2 verification results:
 | **M2 — Research Engine** | Async worker, `BrowserUseExecutor`, live step tracking, cancellation, timeouts | Completed |
 | **M2.1 — Source Provenance & Telemetry** | Fail-closed navigation verification (`visited` / `content_extracted` / `verified`), token/cost metrics | Completed |
 | **M2.2 — Real-Browser Benchmark** | Controlled HTTP site, adversarial fixture, JSON/MD reports (live run pending `.env` key) | Harness Ready |
-| **M3 — Persistence & Queue** | PostgreSQL + SQLAlchemy `TaskStore`, durable queue, task history API | Planned |
+| **M3 — Persistence & Queue** | PostgreSQL / SQLite + SQLAlchemy `TaskStore`, normalized findings/sources, startup recovery | Completed |
 | **M4 — Security & Quotas** | Isolated worker containers, egress proxy, API auth, rate limiting | Planned |
-| **M5 — Next.js Command Center** | Next.js + TypeScript + Tailwind + shadcn/ui dashboard & exports | Planned |
+| **M5 — Next.js Command Center** | Next.js + TypeScript + Tailwind CSS dashboard (`frontend/`), exports & benchmark view | Completed |
 | **M6 — Live Observability** | WebSocket event stream, live URL/step timeline, browser viewport preview | Planned |
 | **M7 — Deep Research & Approvals** | Comparison reports, quick/deep budgets, human-in-the-loop approval checkpoints | Planned |
 | **M8 — Benchmarking & Production** | Multi-model evaluation dashboard, Docker Compose deployment, CI | Planned |
 
-See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full details.
+See [docs/ROADMAP.md](https://github.com/srinathdoggala-tech/WebPilot-AI/blob/main/docs/ROADMAP.md) and [docs/ARCHITECTURE.md](https://github.com/srinathdoggala-tech/WebPilot-AI/blob/main/docs/ARCHITECTURE.md) for full details.
+
+---
+
+<details>
+<summary><b>Upstream Browser Use Engine (`browser-use==1.0.10`)</b></summary>
+
+WebPilot AI builds its control plane on top of the open-source `browser-use==1.0.10` engine (`browser_use/`). For standalone CLI or agent-skill usage, install `browser-use==1.0.10` and run `browser-use skill install` to register the skill:
+
+```bash
+uv tool install browser-use==1.0.10
+browser-use skill install
+```
+
+```text
+Install browser-use with `uv tool install browser-use==1.0.10`, run `browser-use skill install` to register the skill, and connect it to my browser. If setup or connection fails, run `browser-use --doctor` and follow its output and the error message.
+```
+
+```python
+from browser_use import Agent
+
+agent = Agent('Find the latest Python release notes on docs.python.org')
+```
+
+</details>
 
 ---
 
 ## License
 
-WebPilot AI is released under the **MIT License** — see [LICENSE](LICENSE) for full copyright and permission notices.
+WebPilot AI is released under the **MIT License** — see [LICENSE](https://github.com/srinathdoggala-tech/WebPilot-AI/blob/main/LICENSE) for full copyright and permission notices.

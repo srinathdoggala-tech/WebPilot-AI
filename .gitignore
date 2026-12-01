@@ -28,6 +28,8 @@ dist/
 *.json
 !/server.json
 !/context7.json
+!/vercel.json
+!/frontend/**/*.json
 !/evaluation/reports/*.json
 *.jsonl
 *.log
@@ -86,3 +88,5 @@ product_extraction.py
 plot.py
 
 .claude/
+.vercel
+.env*

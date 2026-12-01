@@ -2,22 +2,25 @@
 
 from __future__ import annotations
 
+import json
 import re
-from typing import Annotated
+from pathlib import Path
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request, status
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 
-from webpilot.config import Settings
+from webpilot.config import Settings, has_llm_credentials
 from webpilot.schemas.tasks import (
 	ErrorResponse,
 	HealthResponse,
+	SystemStatusResponse,
 	TaskCreateRequest,
 	TaskListResponse,
 	TaskResponse,
 	TaskStatus,
 )
-from webpilot.services.research import ResearchTaskService
+from webpilot.services.research import ResearchTaskService, TaskStore
 from webpilot.services.worker import ResearchTaskWorker
 
 router = APIRouter()
@@ -40,6 +43,11 @@ def get_research_worker(request: Request) -> ResearchTaskWorker:
 	return request.app.state.worker
 
 
+def get_task_store(request: Request) -> TaskStore:
+	"""Retrieve the active TaskStore from FastAPI app state."""
+	return request.app.state.task_store
+
+
 @router.get(
 	'/health',
 	response_model=HealthResponse,
@@ -57,6 +65,56 @@ def health_check(settings: Annotated[Settings, Depends(get_app_settings)]) -> He
 		worker_enabled=settings.enable_worker,
 		max_concurrent_tasks=settings.max_concurrent_tasks,
 	)
+
+
+@router.get(
+	'/api/system/status',
+	response_model=SystemStatusResponse,
+	tags=['system'],
+	summary='Get extended control-plane, persistence, and execution status',
+)
+def system_status(
+	settings: Annotated[Settings, Depends(get_app_settings)],
+	store: Annotated[TaskStore, Depends(get_task_store)],
+) -> SystemStatusResponse:
+	"""Return persistence mode, database connectivity, and worker/queue metrics."""
+	db_ok = store.check_health()
+	active_tasks = store.count_active() if db_ok else 0
+	_, total_tasks = store.list_tasks(limit=1, offset=0) if db_ok else ([], 0)
+	return SystemStatusResponse(
+		status='ok' if db_ok else 'degraded',
+		service=settings.app_name,
+		version=settings.app_version,
+		environment=settings.environment,
+		execution_mode='read_only_background' if settings.enable_worker else 'read_only_queued',
+		persistence_mode=store.persistence_mode,
+		database_connected=db_ok,
+		worker_enabled=settings.enable_worker,
+		browser_mode=settings.browser_mode,
+		llm_configured=has_llm_credentials(),
+		max_concurrent_tasks=settings.max_concurrent_tasks,
+		max_queued_tasks=settings.max_queued_tasks,
+		active_tasks=active_tasks,
+		total_tasks=total_tasks,
+		default_allowed_domains=list(settings.default_allowed_domains),
+	)
+
+
+@router.get(
+	'/api/evaluation',
+	tags=['evaluation'],
+	summary='Retrieve the latest M2.2 benchmark and provenance evaluation report',
+)
+def get_latest_evaluation() -> JSONResponse:
+	"""Serve the committed benchmark JSON report when available."""
+	report_path = Path(__file__).resolve().parents[2] / 'evaluation' / 'reports' / 'latest_benchmark.json'
+	if not report_path.is_file():
+		return JSONResponse(
+			status_code=status.HTTP_404_NOT_FOUND,
+			content={'detail': 'Evaluation report not found.', 'error_code': 'report_not_found'},
+		)
+	payload: dict[str, Any] = json.loads(report_path.read_text(encoding='utf-8'))
+	return JSONResponse(content=payload)
 
 
 @router.post(

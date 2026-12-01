@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field
 
 from webpilot.schemas.research import ExecutionMetadata, ResearchResult
 
+PersistenceMode = Literal['in_memory_temporary', 'sqlite_persistent', 'postgres_persistent']
+
 
 class TaskStatus(StrEnum):
 	"""Lifecycle statuses for a WebPilot research task."""
@@ -82,7 +84,27 @@ class TaskResponse(BaseModel):
 	result: ResearchResult | None = None
 	error: TaskError | None = None
 	execution_metadata: ExecutionMetadata | None = None
-	persistence_mode: Literal['in_memory_temporary']
+	persistence_mode: PersistenceMode
+
+
+class SystemStatusResponse(BaseModel):
+	"""Extended system status payload for the Command Center UI."""
+
+	status: Literal['ok', 'degraded']
+	service: str
+	version: str
+	environment: str
+	execution_mode: Literal['read_only_background', 'read_only_queued']
+	persistence_mode: PersistenceMode
+	database_connected: bool
+	worker_enabled: bool
+	browser_mode: Literal['chromium', 'cloud']
+	llm_configured: bool
+	max_concurrent_tasks: int
+	max_queued_tasks: int
+	active_tasks: int
+	total_tasks: int
+	default_allowed_domains: list[str]
 
 
 class TaskListResponse(BaseModel):

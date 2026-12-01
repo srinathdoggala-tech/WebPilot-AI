@@ -26,7 +26,9 @@ dependencies = [
     "python-dotenv==1.2.4",
     "uuid7==0.1.0",
     "mcp==2.3.0",
-    "fastapi>=0.115.0,<1.0.0",  # WebPilot AI HTTP API (uvicorn, httpx, starlette, pytest already in lockfile)
+    "fastapi==0.162.2",  # WebPilot AI HTTP API (uvicorn, httpx, starlette, pytest already in lockfile)
+    "sqlalchemy==2.1.8",  # WebPilot AI M3 durable storage (PostgreSQL / SQLite)
+    "psycopg[binary]==3.3.8",  # PostgreSQL driver for SQLAlchemy 2.x (Neon / Postgres)
 ]
 # browser-harness: CDP daemon, browser helpers, CLI, auth (also pulls cdp-use, fetch-use, websockets)
 # genai-prices: cost per run (imported directly). pydantic-ai-slim[openai,anthropic,google]: agent loop (Anthropic and Google built in so model strings just work) (keep it below 3 when bumping the pin: the engine uses its capabilities API); OpenAI Responses (official API, gateway) and chat completions (base_url)
@@ -61,8 +63,8 @@ build-backend = "hatchling.build"
 
 
 [tool.codespell]
-ignore-words-list = "bu,wit,dont,cant,wont,re-use,re-used,re-using,re-usable,thats,doesnt,doubleclick,finaly,finalY,iterm"
-skip = "*.json"
+ignore-words-list = "bu,wit,dont,cant,wont,re-use,re-used,re-using,re-usable,thats,doesnt,doubleclick,finaly,finalY,iterm,informations"
+skip = "*.json,*node_modules*,*.next*,*.venv*,uv.lock"
 
 [tool.ruff]
 line-length = 130
@@ -119,6 +121,9 @@ filterwarnings = ["ignore::DeprecationWarning"]
 
 [tool.hatch.metadata]
 allow-direct-references = true
+
+[tool.vercel]
+entrypoint = "webpilot.main:app"
 
 [tool.uv]
 # Supply-chain freeze: uv.lock resolves only packages published before this time.

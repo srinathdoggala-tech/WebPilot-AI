@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, status
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from webpilot.api.routes import router
@@ -22,6 +23,7 @@ from webpilot.services.research import (
 	TaskStore,
 	TaskValidationError,
 )
+from webpilot.services.storage import SqlAlchemyTaskStore
 from webpilot.services.worker import ResearchTaskWorker
 
 
@@ -33,7 +35,12 @@ def create_app(
 	"""Create and configure a WebPilot AI FastAPI application instance."""
 	resolved_settings = settings or get_settings()
 	logger = configure_logging(resolved_settings.log_level)
-	resolved_store = task_store or InMemoryTaskStore()
+	if task_store is not None:
+		resolved_store: TaskStore = task_store
+	elif resolved_settings.database_url:
+		resolved_store = SqlAlchemyTaskStore(resolved_settings.database_url)
+	else:
+		resolved_store = InMemoryTaskStore()
 	resolved_executor = executor or BrowserUseExecutor(resolved_settings)
 	worker = ResearchTaskWorker(
 		store=resolved_store,
@@ -48,17 +55,34 @@ def create_app(
 
 	@asynccontextmanager
 	async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+		if isinstance(resolved_store, SqlAlchemyTaskStore):
+			interrupted_count, queued_ids = resolved_store.recover_interrupted_tasks()
+			if interrupted_count:
+				logger.warning('Marked %d interrupted running task(s) as failed on startup', interrupted_count)
+			if resolved_settings.enable_worker:
+				for queued_id in queued_ids:
+					worker.submit(queued_id)
 		try:
 			yield
 		finally:
 			await worker.shutdown()
+			if isinstance(resolved_store, SqlAlchemyTaskStore):
+				resolved_store.dispose()
 
 	app = FastAPI(
 		title=resolved_settings.app_name,
 		version=resolved_settings.app_version,
-		description='Autonomous browser research and workflow automation control plane (Milestone 2).',
+		description='Autonomous browser research and workflow automation control plane (Milestone 3).',
 		lifespan=lifespan,
 	)
+	if resolved_settings.cors_origins:
+		app.add_middleware(
+			CORSMiddleware,
+			allow_origins=list(resolved_settings.cors_origins),
+			allow_credentials=True,
+			allow_methods=['*'],
+			allow_headers=['*'],
+		)
 	app.state.settings = resolved_settings
 	app.state.task_store = resolved_store
 	app.state.executor = resolved_executor

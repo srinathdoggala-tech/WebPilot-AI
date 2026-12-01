@@ -13,7 +13,14 @@ from typing import Protocol
 
 from webpilot.config import Settings, redact_secrets
 from webpilot.schemas.research import ExecutionMetadata, ResearchResult
-from webpilot.schemas.tasks import TaskCreateRequest, TaskError, TaskListResponse, TaskResponse, TaskStatus
+from webpilot.schemas.tasks import (
+	PersistenceMode,
+	TaskCreateRequest,
+	TaskError,
+	TaskListResponse,
+	TaskResponse,
+	TaskStatus,
+)
 
 logger = logging.getLogger('webpilot.services.research')
 
@@ -114,6 +121,7 @@ class TaskRecord:
 	result: ResearchResult | None = None
 	error: TaskError | None = None
 	execution_metadata: ExecutionMetadata | None = None
+	persistence_mode: PersistenceMode = 'in_memory_temporary'
 
 	def to_response(self) -> TaskResponse:
 		return TaskResponse(
@@ -134,12 +142,21 @@ class TaskRecord:
 			result=self.result,
 			error=self.error,
 			execution_metadata=self.execution_metadata,
-			persistence_mode='in_memory_temporary',
+			persistence_mode=self.persistence_mode,
 		)
 
 
 class TaskStore(Protocol):
-	"""Persistence interface designed so PostgreSQL can replace temporary in-memory storage in Milestone 3."""
+	"""Persistence interface satisfied by InMemoryTaskStore and SqlAlchemyTaskStore."""
+
+	@property
+	def persistence_mode(self) -> PersistenceMode:
+		"""Report the active persistence backend mode."""
+		...
+
+	def check_health(self) -> bool:
+		"""Return True when the underlying store is ready to serve reads and writes."""
+		...
 
 	def create(self, record: TaskRecord) -> TaskRecord:
 		"""Store a newly created task record."""
@@ -196,21 +213,72 @@ def validate_transition(current: TaskStatus, target: TaskStatus) -> None:
 		raise InvalidTaskTransitionError(f'Invalid task state transition: {current.value} -> {target.value}.')
 
 
-class InMemoryTaskStore:
-	"""TEMPORARY Milestone 1/2 in-memory task store.
+def apply_transition_to_record(
+	record: TaskRecord,
+	new_status: TaskStatus,
+	*,
+	current_step: str | None = None,
+	steps_completed: int | None = None,
+	duration_ms: int | None = None,
+	result: ResearchResult | None = None,
+	error: TaskError | None = None,
+	execution_metadata: ExecutionMetadata | None = None,
+) -> TaskRecord:
+	"""Validate and compute the next TaskRecord state for an atomic lifecycle transition."""
+	validate_transition(record.status, new_status)
+	now = datetime.now(UTC)
 
-	Data stored here is non-durable and reset on process restart. Milestone 3 replaces
-	this implementation with a PostgreSQL repository while keeping the TaskStore boundary.
-	"""
+	started_at = record.started_at
+	completed_at = record.completed_at
+	computed_duration_ms = duration_ms if duration_ms is not None else record.duration_ms
+
+	if new_status == TaskStatus.RUNNING:
+		started_at = now
+	elif new_status in TERMINAL_STATUSES:
+		completed_at = now
+		if computed_duration_ms is None and started_at is not None:
+			computed_duration_ms = int(round(max((now - started_at).total_seconds(), 0.0) * 1000))
+
+	resolved_metadata = (
+		execution_metadata
+		if execution_metadata is not None
+		else (result.execution_metadata if result is not None else record.execution_metadata)
+	)
+
+	return replace(
+		record,
+		status=new_status,
+		started_at=started_at,
+		completed_at=completed_at,
+		updated_at=now,
+		duration_ms=computed_duration_ms,
+		current_step=current_step if current_step is not None else record.current_step,
+		steps_completed=steps_completed if steps_completed is not None else record.steps_completed,
+		result=result if result is not None else record.result,
+		error=error if error is not None else record.error,
+		execution_metadata=resolved_metadata,
+	)
+
+
+class InMemoryTaskStore:
+	"""Non-durable in-memory task store used for isolated unit tests and zero-DB runs."""
 
 	def __init__(self) -> None:
 		self._tasks: dict[str, TaskRecord] = {}
 		self._lock = threading.Lock()
 
+	@property
+	def persistence_mode(self) -> PersistenceMode:
+		return 'in_memory_temporary'
+
+	def check_health(self) -> bool:
+		return True
+
 	def create(self, record: TaskRecord) -> TaskRecord:
+		stored = replace(record, persistence_mode=self.persistence_mode)
 		with self._lock:
-			self._tasks[record.task_id] = record
-		return record
+			self._tasks[stored.task_id] = stored
+		return stored
 
 	def get(self, task_id: str) -> TaskRecord | None:
 		with self._lock:
@@ -252,38 +320,15 @@ class InMemoryTaskStore:
 			if record is None:
 				raise TaskNotFoundError(f'Task "{task_id}" was not found.')
 
-			validate_transition(record.status, new_status)
-			now = datetime.now(UTC)
-
-			started_at = record.started_at
-			completed_at = record.completed_at
-			computed_duration_ms = duration_ms if duration_ms is not None else record.duration_ms
-
-			if new_status == TaskStatus.RUNNING:
-				started_at = now
-			elif new_status in TERMINAL_STATUSES:
-				completed_at = now
-				if computed_duration_ms is None and started_at is not None:
-					computed_duration_ms = int(round(max((now - started_at).total_seconds(), 0.0) * 1000))
-
-			resolved_metadata = (
-				execution_metadata
-				if execution_metadata is not None
-				else (result.execution_metadata if result is not None else record.execution_metadata)
-			)
-
-			updated = replace(
+			updated = apply_transition_to_record(
 				record,
-				status=new_status,
-				started_at=started_at,
-				completed_at=completed_at,
-				updated_at=now,
-				duration_ms=computed_duration_ms,
-				current_step=current_step if current_step is not None else record.current_step,
-				steps_completed=steps_completed if steps_completed is not None else record.steps_completed,
-				result=result if result is not None else record.result,
-				error=error if error is not None else record.error,
-				execution_metadata=resolved_metadata,
+				new_status,
+				current_step=current_step,
+				steps_completed=steps_completed,
+				duration_ms=duration_ms,
+				result=result,
+				error=error,
+				execution_metadata=execution_metadata,
 			)
 			self._tasks[task_id] = updated
 			return updated
@@ -427,19 +472,20 @@ class ResearchTaskService:
 			max_steps=max_steps,
 			timeout_seconds=timeout_seconds,
 			current_step='Queued for execution',
+			persistence_mode=self._store.persistence_mode,
 		)
-		self._store.create(record)
+		stored_record = self._store.create(record)
 		logger.info(
 			'Queued read-only research task task_id=%s domain_count=%d task_length=%d',
-			record.task_id,
-			len(record.allowed_domains),
-			len(record.task),
+			stored_record.task_id,
+			len(stored_record.allowed_domains),
+			len(stored_record.task),
 		)
 
 		if self._submitter is not None and self._settings.enable_worker:
-			self._submitter.submit(record.task_id)
+			self._submitter.submit(stored_record.task_id)
 
-		return record.to_response()
+		return stored_record.to_response()
 
 	def get_task(self, task_id: str) -> TaskResponse:
 		"""Retrieve an existing task by ID or raise TaskNotFoundError."""

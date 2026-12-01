@@ -20,9 +20,8 @@ WebPilot AI is an autonomous browser research and workflow automation platform b
 | Structured result parser (`result_parser.py`) | **Implemented** | M2 | `ResearchResult` with findings, verified visited sources, and metadata |
 | Product API & worker test suite (`tests/product/`) | **Implemented** | M1–M2.2 | Mocked executor/worker/API/benchmark tests + opt-in live benchmark test |
 | Benchmark & evaluation harness (`evaluation/`) | **Implemented** | M2.2 | Controlled HTTP fixture site, adversarial prompt-injection test, JSON/MD reports |
-| PostgreSQL + SQLAlchemy persistence | **Planned** | M3 | Durable task state, step history, and audit records |
-| Redis task queue (ARQ / Celery) | **Planned** | M3 | Persistent distributed job queue and worker scaling |
-| Next.js + TypeScript dashboard | **Planned** | M4 | Task Command Center, results view, and history |
+| Durable SQLAlchemy persistence (`storage.py`) | **Implemented** | M3 | `SqlAlchemyTaskStore` supporting PostgreSQL (`psycopg`) & SQLite, startup recovery |
+| Next.js + TypeScript Command Center (`frontend/`) | **Implemented** | M5 | Task composer, live polling, provenance inspector, exports & benchmark view |
 | WebSocket event stream & live preview | **Planned** | M5 | Real-time URL, screenshots, execution steps, and status updates |
 | Human approval checkpoints | **Planned** | M6 | Explicit user approval before any consequential action |
 | Evaluation suite & Docker isolation | **Planned** | M7 | Benchmarks, usage/cost analytics, containerized worker sandboxing |

@@ -32,9 +32,9 @@ WebPilot AI is developed in controlled milestones so each architectural layer is
 
 ---
 
-## Milestone 3 — PostgreSQL Persistence & Durable Worker Queue
-- Replace temporary in-memory `TaskStore` with PostgreSQL + SQLAlchemy models and migrations for tasks, findings, sources, and execution telemetry.
-- Introduce durable worker queuing (ARQ or Celery + Redis) when separating browser workers from the API process, with retries, idempotency, and interrupted-task recovery.
+## Milestone 3 — PostgreSQL Persistence & Durable TaskStore (Completed)
+- Implemented `SqlAlchemyTaskStore` (`webpilot/services/storage.py`) with normalized `webpilot_tasks`, `webpilot_findings`, and `webpilot_sources` tables supporting PostgreSQL (`postgresql+psycopg`) and SQLite.
+- Added startup recovery (`recover_interrupted_tasks`) to fail orphaned `running` tasks and re-dispatch `queued` tasks, plus `GET /api/system/status` and `GET /api/evaluation`.
 
 ---
 
@@ -44,8 +44,8 @@ WebPilot AI is developed in controlled milestones so each architectural layer is
 
 ---
 
-## Milestone 5 — Next.js Command Center
-- Next.js + TypeScript + Tailwind CSS + shadcn/ui dashboard with task creation, report history, evidence inspection, and Markdown/JSON/PDF exports.
+## Milestone 5 — Next.js Command Center (Completed)
+- Implemented `frontend/` Next.js + TypeScript + Tailwind CSS dashboard with task creation, report history, live polling, evidence/provenance inspection, Markdown/JSON exports, and the M2.2 Benchmark & Provenance view.
 
 ---
 

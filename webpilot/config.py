@@ -73,6 +73,18 @@ class Settings(BaseModel):
 	max_queued_tasks: int = Field(default=20, ge=1, le=200)
 	enable_worker: bool = True
 
+	# Milestone 3 durable storage & API origin configuration
+	database_url: str | None = None
+	cors_origins: tuple[str, ...] = ()
+
+
+def has_llm_credentials() -> bool:
+	"""Return True if at least one LLM provider API key is present in the environment."""
+	return any(
+		bool(os.getenv(key, '').strip())
+		for key in ('OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GOOGLE_API_KEY', 'GEMINI_API_KEY', 'BROWSER_USE_API_KEY')
+	)
+
 
 def _parse_int_env(name: str, default: int) -> int:
 	raw = os.getenv(name)
@@ -128,6 +140,21 @@ def _parse_llm_provider_env(name: str, default: LlmProvider) -> LlmProvider:
 	return default
 
 
+def _parse_database_url_env() -> str | None:
+	for name in ('WEBPILOT_DATABASE_URL', 'DATABASE_URL', 'POSTGRES_URL'):
+		raw = os.getenv(name, '').strip()
+		if raw:
+			return raw
+	return None
+
+
+def _parse_csv_env(name: str) -> tuple[str, ...]:
+	raw = os.getenv(name, '').strip()
+	if not raw:
+		return ()
+	return tuple(item.strip() for item in raw.split(',') if item.strip())
+
+
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
 	"""Load and cache application settings from environment variables."""
@@ -147,6 +174,8 @@ def get_settings() -> Settings:
 		max_concurrent_tasks=_parse_int_env('WEBPILOT_MAX_CONCURRENT_TASKS', 2),
 		max_queued_tasks=_parse_int_env('WEBPILOT_MAX_QUEUED_TASKS', 20),
 		enable_worker=_parse_bool_env('WEBPILOT_ENABLE_WORKER', True),
+		database_url=_parse_database_url_env(),
+		cors_origins=_parse_csv_env('WEBPILOT_CORS_ORIGINS'),
 	)
 
 
