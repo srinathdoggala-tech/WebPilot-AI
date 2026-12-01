@@ -12,11 +12,14 @@ An AI-powered browser intelligence platform that accepts natural-language resear
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.162-009688?logo=fastapi&logoColor=white)
+![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.1-D71F00?logo=sqlalchemy&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)
 ![Pydantic](https://img.shields.io/badge/Pydantic-v2-E92063?logo=pydantic&logoColor=white)
 ![Ruff](https://img.shields.io/badge/Lint-Ruff-D7FF64?logo=ruff&logoColor=black)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
-[Architecture](#architecture) • [Quickstart](#quickstart) • [API Reference](#api-reference) • [Security](#security--trust-boundaries) • [Testing](#testing--verification) • [Roadmap](#roadmap)
+[Architecture](#architecture) • [Quickstart](#quickstart) • [API Reference](#api-reference) • [Deployment](#deployment-vercel-services) • [Security](#security--trust-boundaries) • [Testing](#testing--verification) • [Roadmap](#roadmap)
 
 </div>
 
@@ -62,9 +65,9 @@ Turning autonomous browser agents into a dependable product requires a dedicated
 
 ```mermaid
 flowchart LR
-    Client["API Client / Future UI"] -->|"POST /api/tasks"| API["FastAPI Control Plane<br/>webpilot/api/routes.py"]
+    UI["Next.js Command Center<br/>frontend/ (Next.js 16 + Tailwind)"] -->|"POST /api/tasks"| API["FastAPI Control Plane<br/>webpilot/api/routes.py"]
     API --> Guard["Read-Only Policy &<br/>Domain Allowlist Guard"]
-    Guard --> Store["TaskStore Interface<br/>(InMemoryTaskStore -> PostgreSQL M3)"]
+    Guard --> Store["TaskStore Interface<br/>SqlAlchemyTaskStore (Postgres / SQLite)<br/>or InMemoryTaskStore"]
     API --> Worker["ResearchTaskWorker<br/>asyncio + Semaphore"]
     Worker --> Executor["Agent Execution Service<br/>webpilot/services/agent_executor.py"]
     Executor --> Engine["Autonomous Browser Engine (CDP)"]
@@ -72,7 +75,7 @@ flowchart LR
     Engine --> LLM["Configured LLM Provider"]
     Executor --> Parser["Provenance & Result Verifier<br/>webpilot/services/result_parser.py"]
     Parser --> Store
-    Client -->|"GET /api/tasks/{id}"| API
+    UI -->|"GET /api/tasks, /api/system/status, /api/evaluation"| API
 ```
 
 ### Repository Layout
@@ -81,17 +84,24 @@ flowchart LR
 webpilot/                       # WebPilot AI control plane & execution layer
 ├── __init__.py                 # Package version (0.1.0)
 ├── config.py                   # Env-driven Settings & SecretRedactingFilter
-├── main.py                     # FastAPI app factory, lifespan shutdown, error handlers
+├── main.py                     # FastAPI app factory, lifespan recovery & shutdown
 ├── api/
-│   └── routes.py               # /health, /api/tasks, /api/tasks/{id}, /cancel
+│   └── routes.py               # /health, /api/system/status, /api/evaluation, /api/tasks*
 ├── schemas/
-│   ├── tasks.py                # HealthResponse, TaskCreateRequest, TaskResponse, TaskError
+│   ├── tasks.py                # HealthResponse, SystemStatusResponse, TaskCreateRequest, TaskResponse
 │   └── research.py             # ResearchResult, Finding, Source, SourceStatus, ExecutionMetadata
 └── services/
-    ├── research.py             # Policy checks, domain validation, lifecycle TaskStore
+    ├── research.py             # Policy checks, domain validation, TaskStore protocol & InMemoryTaskStore
+    ├── storage.py              # M3 SqlAlchemyTaskStore (PostgreSQL / SQLite) & startup recovery
     ├── worker.py               # Bounded async worker, cancellation, shutdown
     ├── agent_executor.py       # Agent execution adapter, step observer, resource cleanup
     └── result_parser.py        # Fail-closed navigation verification & telemetry parser
+
+frontend/                       # M5 Next.js Command Center (TypeScript + Tailwind CSS v4)
+├── app/                        # App Router entrypoints (page.tsx, layout.tsx, globals.css)
+├── components/                 # StatusBar, TaskComposer, TaskList, TaskDetail, EvaluationPanel
+├── lib/                        # Typed API client and schema definitions
+└── next.config.ts              # Local dev proxy rewrites to FastAPI backend
 
 evaluation/                     # M2.2 controlled-site & adversarial prompt-injection harness
 ├── fixtures.py                 # Local HTTP benchmark server (factual, multi-page, adversarial)
@@ -99,8 +109,9 @@ evaluation/                     # M2.2 controlled-site & adversarial prompt-inje
 ├── report.py                   # Secret-redacted JSON & Markdown report generator
 └── reports/                    # Latest generated evaluation reports
 
+vercel.json                     # Vercel Services multi-service config (frontend + backend)
 docs/                           # ARCHITECTURE.md, SECURITY.md, ROADMAP.md
-tests/product/                  # Automated API, executor, worker, benchmark, and live tests
+tests/product/                  # Automated API, storage, executor, worker, benchmark, and live tests
 static/                         # README visuals and assets
 ```
 
@@ -134,6 +145,7 @@ Invalid transitions (such as cancelling a `completed` task or jumping `queued` �
 ### Prerequisites
 - **Python 3.11+** (`3.12` recommended per [`.python-version`](https://github.com/srinathdoggala-tech/WebPilot-AI/blob/main/.python-version))
 - **[`uv`](https://docs.astral.sh/uv/)** for dependency and virtualenv management
+- **Node.js 22+** and `npm` for the Next.js Command Center (`frontend/`)
 - **Chrome, Chromium, or Edge** installed locally for `WEBPILOT_BROWSER_MODE=chromium`
 - **An LLM Provider API Key** (OpenAI, Anthropic, or Google Gemini)
 
@@ -141,18 +153,20 @@ Invalid transitions (such as cancelling a `completed` task or jumping `queued` �
 
 ```bash
 uv sync --all-extras
+cd frontend && npm install && cd ..
 ```
 
 ### 2. Configure Environment (`.env`)
 
-Copy [`.env.example`](https://github.com/srinathdoggala-tech/WebPilot-AI/blob/main/.env.example) to `.env` (already ignored by [`.gitignore`](https://github.com/srinathdoggala-tech/WebPilot-AI/blob/main/.gitignore)) and configure one LLM provider:
+Copy [`.env.example`](https://github.com/srinathdoggala-tech/WebPilot-AI/blob/main/.env.example) to `.env` (already ignored by [`.gitignore`](https://github.com/srinathdoggala-tech/WebPilot-AI/blob/main/.gitignore)) and configure an LLM provider and optional durable storage URL:
 
 ```dotenv
-# Example: OpenAI
+# Example: OpenAI + Local SQLite Durable Storage
 OPENAI_API_KEY=sk-your-key-here
 WEBPILOT_LLM_PROVIDER=openai
 WEBPILOT_LLM_MODEL=gpt-4o-mini
 WEBPILOT_BROWSER_MODE=chromium
+WEBPILOT_DATABASE_URL=sqlite:///./webpilot.db
 ```
 
 Verify `.env` is excluded from Git before committing anything:
@@ -161,7 +175,7 @@ Verify `.env` is excluded from Git before committing anything:
 git check-ignore .env
 ```
 
-### 3. Start the API Server
+### 3. Start the Backend API Server
 
 ```bash
 uv run uvicorn webpilot.main:app --reload
@@ -169,7 +183,18 @@ uv run uvicorn webpilot.main:app --reload
 
 Interactive OpenAPI documentation is served at `http://127.0.0.1:8000/docs`.
 
-### 4. Submit & Monitor a Research Task
+### 4. Start the Next.js Command Center
+
+In a second terminal:
+
+```bash
+cd frontend
+npm run dev
+```
+
+Open `http://127.0.0.1:3000` to create research tasks, inspect verified source provenance, export Markdown/JSON reports, and review the M2.2 benchmark dashboard.
+
+### 5. Submit & Monitor a Research Task (CLI)
 
 <details open>
 <summary><b>PowerShell (Windows)</b></summary>
@@ -332,8 +357,20 @@ curl -X POST http://127.0.0.1:8000/api/tasks/<task_id>/cancel
 | `WEBPILOT_DEFAULT_ALLOWED_DOMAINS` | `en.wikipedia.org,arxiv.org,github.com,docs.python.org,pypi.org` | comma-separated hostnames | Fallback safe allowlist when `allowed_domains` is omitted |
 | `WEBPILOT_ENABLE_WORKER` | `true` | `true`, `false` | Enable/disable background worker dispatch |
 | `WEBPILOT_DATABASE_URL` | `—` (`DATABASE_URL` / `POSTGRES_URL` fallback) | `postgresql://...` or `sqlite:///...` | Enables durable `SqlAlchemyTaskStore`; falls back to `InMemoryTaskStore` when unset |
+| `WEBPILOT_CORS_ORIGINS` | `—` | comma-separated origins | Optional CORS allowlist for cross-origin frontend requests |
 | `WEBPILOT_ENV` | `development` | string | Environment label reported by `/health` |
 | `WEBPILOT_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` | Logging verbosity for `webpilot` |
+
+---
+
+## Deployment (Vercel Services)
+
+WebPilot AI deploys both the **Next.js Command Center** (`frontend/`) and **FastAPI control plane** (`webpilot.main:app`) together in a single Vercel project via [vercel.json](https://github.com/srinathdoggala-tech/WebPilot-AI/blob/main/vercel.json) (**Vercel Services**, currently in Beta):
+
+- **Public routing**: `/api/(.*)`, `/health`, `/docs`, and `/openapi.json` route to the Python `backend` service; `/(.*)` routes to the Next.js `frontend` service.
+- **Live deployment**: [https://web-pilot-ai-delta.vercel.app](https://web-pilot-ai-delta.vercel.app)
+- **Production Postgres**: Connect Neon PostgreSQL in Vercel (`DATABASE_URL` / `POSTGRES_URL`) so `SqlAlchemyTaskStore` activates `postgres_persistent` mode automatically.
+- **Cloud browser execution**: Set `WEBPILOT_BROWSER_MODE=cloud` along with `BROWSER_USE_API_KEY` (and your chosen LLM key) in Vercel environment variables for serverless browser execution.
 
 ---
 
@@ -353,7 +390,7 @@ WebPilot AI enforces defense-in-depth guardrails in the control plane, while rem
 > **Important Security Limitations (Current Stage)**
 > - **Local execution is NOT a secure sandbox.** Model-generated Python runs inside a local child REPL worker process; container isolation is scheduled for Milestone 4.
 > - **Domain allowlists are not a network sandbox.** Browser-level domain rules restrict main-frame navigations and navigation helpers—they do not filter subresource requests (`fetch`, images, iframes) or block raw Python networking inside an unisolated REPL.
-> - **Temporary persistence:** Tasks live in memory (`InMemoryTaskStore`) and clear on restart until Milestone 3 adds PostgreSQL.
+> - **Persistence fallback:** When `WEBPILOT_DATABASE_URL`, `DATABASE_URL`, and `POSTGRES_URL` are all unset, tasks fall back to `InMemoryTaskStore` (`in_memory_temporary`) and clear on restart. Configure PostgreSQL or SQLite for durable storage.
 
 Read the full threat model in [docs/SECURITY.md](https://github.com/srinathdoggala-tech/WebPilot-AI/blob/main/docs/SECURITY.md).
 
@@ -388,10 +425,19 @@ uv run python -m evaluation.benchmark --mode live
 uv run pytest tests/product/test_live_research.py -v
 ```
 
-Current Milestone 2.2 verification results:
-- **`tests/product`**: **59 passed, 1 skipped** (`test_live_research.py` is opt-in)
+### Frontend TypeScript & Next.js Build
+
+```bash
+cd frontend
+npm run lint
+npm run build
+```
+
+Current verification results:
+- **`tests/product`**: **63 passed, 1 skipped** (`test_live_research.py` is opt-in)
 - **`ruff format --check` & `ruff check`**: **Passed** across `webpilot/`, `evaluation/`, and `tests/product/`
 - **`pyright webpilot evaluation tests/product`**: **0 errors, 0 warnings, 0 informations**
+- **`frontend` (`tsc --noEmit` & `next build`)**: **Passed**
 
 ---
 
